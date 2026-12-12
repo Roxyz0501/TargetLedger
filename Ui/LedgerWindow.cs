@@ -17,6 +17,7 @@ internal sealed partial class LedgerWindow : IDisposable
     private readonly HistoryStore history;
     private readonly Func<IReadOnlyList<ActiveTarget>> active;
     private readonly Func<bool> failed;
+    private readonly Func<bool>? dutyPaused;
     private readonly Action retry;
     private readonly IFontHandle[] fonts;
     private readonly Action settingsPanel, languagePanel, supportPanel;
@@ -34,7 +35,7 @@ internal sealed partial class LedgerWindow : IDisposable
 
     public LedgerWindow(IDalamudPluginInterface pi, Configuration config, HistoryStore history,
         Func<IReadOnlyList<ActiveTarget>> active, Func<bool> failed, Action retry, IDiscordControl discord,
-        IScreenshots screenshots)
+        IScreenshots screenshots, Func<bool>? dutyPaused = null)
     {
         this.config = config;
         this.history = history;
@@ -43,6 +44,7 @@ internal sealed partial class LedgerWindow : IDisposable
         this.retry = retry;
         this.discord = discord;
         this.screenshots = screenshots;
+        this.dutyPaused = dutyPaused;
         settingsPanel = DrawSettings;
         languagePanel = DrawLanguage;
         supportPanel = DrawSupport;
@@ -95,6 +97,13 @@ internal sealed partial class LedgerWindow : IDisposable
         try
         {
             if (!expanded) return;
+            bool pausedForDuty = dutyPaused?.Invoke() == true;
+            if (pausedForDuty)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Text, Amber);
+                ImGui.TextWrapped(T("DutyPaused"));
+                ImGui.PopStyleColor();
+            }
             if (failed() || history.Failed)
             {
                 ImGui.TextWrapped(Error);
@@ -103,7 +112,7 @@ internal sealed partial class LedgerWindow : IDisposable
             if (!ImGui.BeginTabBar("TargetLedgerTabs", ImGuiTabBarFlags.FittingPolicyScroll)) return;
             try
             {
-                var targets = active();
+                var targets = pausedForDuty ? Array.Empty<ActiveTarget>() : active();
                 if (targets.Count != count)
                 {
                     count = targets.Count;
@@ -116,7 +125,7 @@ internal sealed partial class LedgerWindow : IDisposable
                 }
                 if (ImGui.BeginTabItem(activeTitle))
                 {
-                    try { DrawActive(targets); } finally { ImGui.EndTabItem(); }
+                    try { if (!pausedForDuty) DrawActive(targets); } finally { ImGui.EndTabItem(); }
                 }
                 StandardPluginTabs.DrawStandardTrailingTabs(T("Settings"), "Settings", settingsPanel,
                     T("Language"), languagePanel, T("Support"), supportPanel);
@@ -150,6 +159,17 @@ internal sealed partial class LedgerWindow : IDisposable
     {
         var enabled = config.Enabled;
         if (ImGui.Checkbox(Control("Enabled"), ref enabled)) config.Enabled = enabled;
+        if (ImGui.GetContentRegionAvail().X > 53 * ImGui.GetFontSize()) ImGui.SameLine(0, ImGui.GetFontSize());
+        bool pause = config.PauseInCombatDuties;
+        if (ImGui.Checkbox(Control("PauseInCombatDuties"), ref pause)) config.PauseInCombatDuties = pause;
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(30 * ImGui.GetFontSize());
+            ImGui.TextUnformatted(T("DutyPauseHelp"));
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
         var chatEnabled = config.ChatEnabled;
         if (ImGui.Checkbox(Control("ChatEnabled"), ref chatEnabled)) config.ChatEnabled = chatEnabled;
         ImGui.Spacing();

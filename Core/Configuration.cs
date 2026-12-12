@@ -9,6 +9,7 @@ internal sealed class Configuration
     private readonly object gate = new();
     private bool enabled = true;
     private bool chatEnabled = true;
+    private bool pauseInCombatDuties;
     private bool screenshotsEnabled;
     private long captureSince;
     private CancellationTokenSource? capturePermission;
@@ -18,6 +19,7 @@ internal sealed class Configuration
     private byte[]? fingerprint;
     public bool Enabled { get => Volatile.Read(ref enabled); set { lock (gate) Volatile.Write(ref enabled, value); } }
     public bool ChatEnabled { get { lock (gate) return chatEnabled; } set { lock (gate) chatEnabled = value; } }
+    public bool PauseInCombatDuties { get { lock (gate) return pauseInCombatDuties; } set { lock (gate) pauseInCombatDuties = value; } }
     public bool ScreenshotsEnabled
     {
         get => Volatile.Read(ref screenshotsEnabled);
@@ -113,14 +115,15 @@ internal sealed class Configuration
         }
     }
 
-    internal Settings Snapshot() { lock (gate) return new(enabled, language, discordEnabled, protectedWebhook, chatEnabled, screenshotsEnabled); }
+    internal Settings Snapshot() { lock (gate) return new(enabled, language, discordEnabled, protectedWebhook, chatEnabled, screenshotsEnabled, pauseInCombatDuties); }
 }
 
 internal readonly record struct Settings(bool Enabled, string Language,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DiscordEnabled = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProtectedWebhook = null,
     bool ChatEnabled = true,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ScreenshotsEnabled = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ScreenshotsEnabled = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PauseInCombatDuties = false)
 {
     public override string ToString() => $"Settings ({Language}, Enabled={Enabled}, DiscordEnabled={DiscordEnabled})";
 }
@@ -159,6 +162,7 @@ internal sealed class ConfigurationStore : IDisposable
         Value.Language = initial?.Language ?? firstLanguage();
         Value.Enabled = initial?.Enabled ?? true;
         Value.ChatEnabled = initial?.ChatEnabled ?? true;
+        Value.PauseInCombatDuties = initial?.PauseInCombatDuties ?? false;
         Value.ScreenshotsEnabled = !Recovered && initial?.ScreenshotsEnabled == true;
         if (initial is { } loaded) Value.RestoreDiscord(loaded, Recovered);
         if (Recovered) Flush();
@@ -178,7 +182,8 @@ internal sealed class ConfigurationStore : IDisposable
             if (cipher != null && (cipher.Length > 8192 || !System.Buffers.Text.Base64.IsValid(cipher))) cipher = "";
             bool chat = !root.TryGetProperty(nameof(Settings.ChatEnabled), out var chatFlag) || chatFlag.GetBoolean();
             bool screenshots = root.TryGetProperty(nameof(Settings.ScreenshotsEnabled), out var capture) && capture.GetBoolean();
-            return new Settings(flag.GetBoolean(), code.GetString()!, discord, cipher, chat, screenshots);
+            bool pause = root.TryGetProperty(nameof(Settings.PauseInCombatDuties), out var dutyFlag) && dutyFlag.GetBoolean();
+            return new Settings(flag.GetBoolean(), code.GetString()!, discord, cipher, chat, screenshots, pause);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
         { return null; }

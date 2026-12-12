@@ -28,6 +28,17 @@ foreach (ulong after in new ulong[] { 0, none, local, other, local + (1UL << 32)
           (src == other && (before == local || after == local) && before != after), "edge filter");
 Check(!TargetChange.Relevant(0, other, 0, local), "not logged in");
 
+foreach (var type in new uint[] { 2, 3, 4, 5, 6, 7, 9, 20, 21, 26, 27, 28, 29, 30, 37, 38, 39, 40 })
+    Check(CombatDuty.Classify(type, 0, 1), $"combat content {type}");
+foreach (var use in new uint[] { 9, 28, 31, 37, 43, 62 })
+    Check(CombatDuty.Classify(0, use, 0), $"combat area without finder row {use}");
+foreach (var use in new uint[] { 0, 1, 2, 3, 7, 12, 13, 14, 15, 23, 34, 46, 47, 49, 60 })
+    Check(!CombatDuty.Classify(0, use, 0), $"non-combat area {use}");
+Check(!CombatDuty.Classify(16, 47, 0) && !CombatDuty.Classify(19, 3, 0), "gathering and Mahjong");
+Check(CombatDuty.Classify(22, 43, 583) && !CombatDuty.Classify(22, 34, 0), "mixed seasonal activities");
+Check(CombatDuty.Classify(23, 26, 131) && !CombatDuty.Classify(23, 38, 234), "hunt and gathering");
+Check(!CombatDuty.Contains(null, null) && !CombatDuty.Classify(999, 1, 0), "unclassified outdoor activity");
+
 var owner = new Observer(local, "Owner@A", new Area(129, 73));
 var when = new DateTimeOffset(2026, 12, 11, 23, 59, 59, 800, TimeSpan.FromHours(9));
 var start = new Stamp(when, 10000);
@@ -158,7 +169,7 @@ book.CheckMissing(a => a == two, () => toThere with { Other = null }, finish);
 Check(book.Active.Count == 1 && completed[^1].Reason == EndReason.Lost && completed[^1].To.Other == null, "despawn");
 book.Close(EndReason.Zone, finish, _ => toThere with { Self = null, Other = null });
 Check(completed[^1].To.MapId == 74 && completed[^1].To.Self == null && completed[^1].Reason == EndReason.Zone, "zone after floor change");
-foreach (var reason in new[] { EndReason.Logout, EndReason.Unloaded, EndReason.Disabled })
+foreach (var reason in new[] { EndReason.Logout, EndReason.Unloaded, EndReason.Disabled, EndReason.CombatDuty })
 {
     Begin(one);
     Begin(two);
@@ -372,6 +383,24 @@ if (args.Length > 0)
     var maps = game.GetExcelSheet<Map>()!;
     var territories = game.GetExcelSheet<TerritoryType>()!;
     var worlds = game.GetExcelSheet<World>()!;
+    var duties = game.GetExcelSheet<ContentFinderCondition>()!;
+    var inUse = territories.Where(t => t.IsInUse).ToArray();
+    var paused = inUse.Where(t => CombatDuty.Contains(t, null)).Select(t => t.RowId).ToHashSet();
+    foreach (uint id in new uint[] { 159, 885, 1178, 733, 376, 225, 149, 1032, 770, 782, 790, 1339, 1058, 558, 732, 920, 1069, 1076, 1241, 1252 })
+        Check(paused.Contains(id), $"special combat territory {id}");
+    foreach (uint id in new uint[] { 128, 129, 134, 250, 425, 144, 831, 571, 579, 792, 900, 901, 1055, 1165, 1278 })
+        Check(!paused.Contains(id) && territories.HasRow(id), $"city, field, lobby or Mahjong {id}");
+    foreach (uint type in new uint[] { 2, 3, 4, 5, 6, 7, 9, 20, 21, 26, 27, 28, 29, 30, 37, 38, 39, 40, 16, 19 })
+    {
+        var rows = duties.Where(d => d.ContentType.RowId == type).ToArray();
+        Check(rows.Length != 0 && rows.All(d => CombatDuty.Contains(d.TerritoryType.ValueNullable, d) == (type is not (16 or 19))),
+            $"live content type {type}");
+    }
+    var dungeon = duties.First(d => d.ContentType.RowId == 2);
+    var gathering = duties.First(d => d.ContentType.RowId == 16);
+    Check(!CombatDuty.Contains(dungeon.TerritoryType.ValueNullable, gathering) &&
+        CombatDuty.Contains(gathering.TerritoryType.ValueNullable, dungeon), "live duty takes priority over static area");
+    Console.WriteLine($"Duty filtering: {paused.Count} paused / {inUse.Length} territories, {inUse.Length - paused.Count} unaffected.");
     var location = new GameLocation(id => territories.GetRowOrDefault(id), id => maps.GetRowOrDefault(id),
         id => worlds.GetRowOrDefault(id), ex => throw ex);
     int tested = 0, offsets = 0;

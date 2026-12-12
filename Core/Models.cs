@@ -10,7 +10,7 @@ internal sealed record Location(uint TerritoryId, uint MapId, string Map, Point?
     [JsonIgnore] internal Vector2? SelfWorld { get; init; }
     [JsonIgnore] internal Vector2? OtherWorld { get; init; }
 }
-internal enum EndReason { Released, Lost, Zone, Logout, Disabled, Unloaded, Interrupted }
+internal enum EndReason { Released, Lost, Zone, Logout, Disabled, Unloaded, Interrupted, CombatDuty }
 internal sealed record ActiveTarget(string Owner, string Player, DateTimeOffset Start, Location From, long StartTick,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ScreenshotId = null);
 internal sealed record TargetSession(Guid Id, string Owner, string Player, DateTimeOffset Start, DateTimeOffset End,

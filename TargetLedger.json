@@ -2,12 +2,12 @@
   "Author": "Roxyz0501",
   "Name": "Target Ledger",
   "InternalName": "TargetLedger",
-  "AssemblyVersion": "1.0.3.0",
+  "AssemblyVersion": "1.0.4.0",
   "DalamudApiLevel": 15,
   "ApplicableVersion": "any",
   "RepoUrl": "https://github.com/Roxyz0501/TargetLedger",
   "IconUrl": "https://raw.githubusercontent.com/Roxyz0501/TargetLedger/main/images/icon.png",
   "Punchline": "See who targeted you, when, for how long and where.",
-  "Description": "See who targets you in chat and optionally Discord. Click chat coordinates to flag the map. End notices include duration and reason. Open /targetledger for history and optional screenshot previews. With screenshots and Discord both enabled, start notices include the image.",
+  "Description": "See who targets you in chat and optionally Discord. Click chat coordinates to flag the map. End notices include duration and reason. Open /targetledger to review history, pause recording in combat duties or enable screenshots. With screenshots and Discord both enabled, start notices include the image.",
   "Tags": ["target", "history", "map", "discord", "screenshot", "ターゲット", "履歴", "スクリーンショット"]
 }

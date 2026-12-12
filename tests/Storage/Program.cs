@@ -245,6 +245,46 @@ try
         Assert(Load(reopened).Rows.SequenceEqual(rows.AsEnumerable().Reverse().Append(old)), "Stored links changed after restart");
     int growth = JsonSerializer.SerializeToUtf8Bytes(reference with { ScreenshotId = group }).Length - oldJson.Length;
     Console.WriteLine($"{checks - baselineChecks} screenshot storage checks, unlinked +0 B, linked +{growth} B per JSON session.");
+    int beforeDutyChecks = checks;
+    string dutyPath = Path.Combine(workspace.FullName, "duties.json");
+    ConfigurationStore OpenDuty() => new(dutyPath, () => "ja", ex => throw ex);
+    using (var fresh = OpenDuty())
+        Assert(!fresh.Value.PauseInCombatDuties && fresh.Value.Enabled, "Opt-in default for new profiles");
+    File.WriteAllText(dutyPath, """{"Enabled":false,"Language":"de","ChatEnabled":false}""");
+    using (var legacy = OpenDuty())
+    {
+        var cfg = legacy.Value;
+        long first = Environment.TickCount64 + 60_001;
+        legacy.Tick(first);
+        Assert(!cfg.PauseInCombatDuties && !cfg.Enabled && legacy.Writes == 0, "Legacy opt-in and unchanged read");
+        cfg.PauseInCombatDuties = true;
+        cfg.PauseInCombatDuties = false;
+        legacy.Tick(first += 60_000);
+        Assert(legacy.Writes == 0, "Reverted pause option caused a write");
+        cfg.PauseInCombatDuties = true;
+        legacy.Tick(first + 59_999);
+        Assert(!cfg.Enabled && !cfg.ChatEnabled && !cfg.ScreenshotsEnabled && legacy.Writes == 0, "Independent delayed setting");
+        legacy.Tick(first += 60_000);
+        legacy.Tick(first + 60_000);
+        Assert(legacy.Writes == 1, "Pause option saved only once");
+        Console.WriteLine($"Duty opt-in: {legacy.Writes} write, {legacy.Bytes} logical bytes.");
+    }
+    using (var restored = OpenDuty())
+    {
+        Assert(restored.Value.PauseInCombatDuties && !restored.Value.Enabled, "Opt-in lost on restart");
+        restored.Value.Enabled = true;
+        Assert(restored.Value.PauseInCombatDuties, "Enabling monitoring changed the duty preference");
+    }
+    using (var active = OpenDuty())
+        Assert(active.Value.PauseInCombatDuties && active.Value.Enabled, "Exit flush lost independent settings");
+    File.WriteAllText(dutyPath, "!");
+    using (var backup = OpenDuty())
+        Assert(backup.Recovered && !backup.Reset && backup.Value.PauseInCombatDuties &&
+            !backup.Value.Enabled && backup.Value.Language == "de" && backup.Writes == 1, "Restored duty preference from backup");
+    using (var verified = OpenDuty())
+        Assert(!verified.Recovered && !verified.Value.Enabled && verified.Value.PauseInCombatDuties,
+            "Recovered preference not saved");
+    Console.WriteLine($"{checks - beforeDutyChecks} duty configuration checks passed.");
     Console.WriteLine($"{checks} storage checks passed.");
 }
 finally { workspace.Delete(recursive: true); }

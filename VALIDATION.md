@@ -1,3 +1,25 @@
+# Target Ledger 1.0.4.0
+
+2026-12-13 · Windows x64 · .NET SDK 10 · Dalamud API 15
+
+The locked Release rebuild passed with zero warnings and errors. Both shared tab sources match their templates byte for byte. The five-entry ZIP introduces no runtime dependency. All 12,611 checks passed.
+
+| Suite | Checks | Coverage |
+| --- | ---: | --- |
+| Events | 3,646 | Live duty and territory precedence, content categories, exceptions, flags and interruption reasons |
+| UI | 4,369 | Native checkbox, tooltip, status banner, opting out in a duty, seven languages and font coverage |
+| Storage | 317 | Old settings default off, independent switches, restore, deferred writes and round trips |
+| Delivery | 193 | Queued and active notification cancellation, no replay, rate limits, manual tests and failure state |
+| Payload | 2,977 | Message bounds, localized end reasons and attachment metadata |
+| Screenshots | 1,045 | Linked files, previews, cancellation, readback and mock delivery |
+| Viewport | 64 | Frame selection, resizing, cancellation and resource ownership |
+
+The [zone initialization event](https://dalamud.dev/api/Dalamud.Plugin.Services/Interfaces/IClientState/) provides the destination. On mid-duty reload or opt-in, the plugin reads the [current duty](https://dalamud.dev/api/Dalamud.Plugin.Services/Interfaces/IDutyState/) before accepting new observations. No combat flag or per-frame duty lookup is needed. The offline sweep of 1,134 in-use territory rows classified 804 as combat areas and left 330 unaffected. Cases include PvP arenas without a finder row, deep dungeon floors, solo battles, the Wolves' Den lobby, Mahjong and Ocean Fishing. The totals describe the installed data. Future content categories may require updates.
+
+The Release DLL ran in an isolated launcher fixture through entry, mid-duty opt-out and opt-in, area transitions, new post-exit targets and in-duty login. Existing observations closed once without an automatic notification. The budget for unchanged paused frames was zero object reads, sheet lookups and managed allocation. With the window closed, 1,000,000 paused update/draw pairs met that budget in 15.8173 ms. Idle unpaused pairs took 22.4139 ms. The setting persisted in one 80-byte logical configuration write in the opt-in fixture. Entering or leaving a duty leaves saved preferences untouched. The paused mock sender made no automatic HTTP requests or image reads. Actual game transitions, graphics-device capture and delivery to a real Discord channel remain unverified.
+
+---
+
 # Target Ledger 1.0.3.0
 
 2026-12-12 · Windows x64 · .NET SDK 10.0.401 · Dalamud API 15

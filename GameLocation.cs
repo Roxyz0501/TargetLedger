@@ -34,6 +34,8 @@ internal sealed class GameLocation(Func<uint, TerritoryType?> findTerritory, Fun
         return name + "@" + text;
     }
 
+    public TerritoryType? Territory(uint id) => findTerritory(id);
+
     public Location Read(Area area, Vector2? self, Vector2? other)
     {
         if (cached != area)

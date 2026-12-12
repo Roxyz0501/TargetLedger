@@ -16,7 +16,7 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
     private Uri? endpoint;
     private long route = 1, since, nextRequest;
     private int failures;
-    private bool enabled, stopping, paused, testQueued;
+    private bool enabled, stopping, paused, dutyPaused, testQueued;
     private volatile bool pauseNotice;
     private volatile bool overflowNotice;
     private bool overflowReported;
@@ -99,16 +99,40 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
         }
     }
 
-    private void Reset()
+    private void InvalidateRoute()
     {
         route++;
         since = Environment.TickCount64;
-        failures = 0;
-        paused = pauseNotice = testQueued = false;
-        overflowReported = overflowNotice = false;
+        testQueued = false;
         queue.Clear();
         active?.Cancel();
+    }
+
+    private void Reset()
+    {
+        InvalidateRoute();
+        failures = 0;
+        paused = pauseNotice = false;
+        overflowReported = overflowNotice = false;
         status = IdleStatus;
+    }
+
+    // Transient gate for automatic notifications. Keep opt-in, rate limits and
+    // any failure pause intact. A manual test contains no observation or image.
+    public void SetDutyPaused(bool paused)
+    {
+        lock (gate)
+        {
+            if (stopping || paused == dutyPaused) return;
+            dutyPaused = paused;
+            if (paused)
+            {
+                InvalidateRoute();
+                if (status is DiscordStatus.Sending or DiscordStatus.RateLimited or DiscordStatus.Full)
+                    status = IdleStatus;
+            }
+            else since = Environment.TickCount64;
+        }
     }
 
     public void Resume()
@@ -141,16 +165,18 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
 
     // The route is transient. Consent must cover the start, end and database commit.
     // Never forward old observations or redirect already queued data to a new URL.
+    private bool CanNotify => enabled && !paused && !dutyPaused && !stopping;
+
     public long RouteFor(long startTick)
     {
-        lock (gate) return enabled && !paused && !stopping && startTick > since ? route : 0;
+        lock (gate) return CanNotify && startTick > since ? route : 0;
     }
 
     public void OnStarted(ActiveTarget row, Task<byte[]?>? screenshotDigest)
     {
         lock (gate)
         {
-            if (!enabled || paused || stopping || row.StartTick <= since) return;
+            if (!CanNotify || row.StartTick <= since) return;
             var capture = readScreenshot != null && row.ScreenshotId != null && screenshotDigest != null
                 ? config.CapturePermission(row.StartTick) : default;
             // Transient view for the uploader only. Start payloads never render end
@@ -166,7 +192,7 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
     {
         lock (gate)
         {
-            if (stopping || !enabled || paused || permission != route) return;
+            if (!CanNotify || permission != route) return;
             Enqueue(new(row, false, default));
         }
     }

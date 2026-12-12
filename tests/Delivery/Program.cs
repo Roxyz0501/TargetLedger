@@ -403,6 +403,104 @@ try
         Check(posting.Calls.Count == 1, "no ambiguous retry after opt-out");
     }
     Console.WriteLine($"{checks - prior} screenshot delivery checks passed.");
+    int beforeDuty = checks;
+    var dutyOptions = new Configuration { PauseInCombatDuties = true };
+    var duty = new FakeHttp();
+    using (var sender = Pictures(dutyOptions, duty, Fresh))
+    {
+        var initial = dutyOptions.Snapshot();
+        int initialReads = reads;
+        var stale = Permit(sender);
+        StartNotice(sender, Shot(1));
+        sender.OnCommitted(Row(2), stale);
+        sender.SetDutyPaused(true);
+        sender.SetDutyPaused(true);
+        Check(sender.Enabled && Permit(sender) == 0 && dutyOptions.Snapshot() == initial, "Duty entry changes no settings");
+        StartNotice(sender, Shot(3));
+        sender.OnCommitted(Row(4), stale);
+        Post(sender, 5);
+        Thread.Sleep(160);
+        Check(duty.Calls.IsEmpty && reads == initialReads, "No pending or new automatic delivery during duty");
+        sender.Test();
+        Wait(() => sender.Status == DiscordStatus.TestSent, "Manual connection test still works");
+        Check(duty.Calls.Single().Files.Length == 0 && !duty.Calls.Single().Json.Contains("Visitor"), "Manual test uses no player data");
+        long during = Environment.TickCount64;
+        sender.SetDutyPaused(false);
+        sender.SetDutyPaused(false);
+        Check(Permit(sender) != 0 && Permit(sender) != stale && sender.RouteFor(during) == 0, "Only new post-duty starts eligible");
+        sender.OnCommitted(Row(6), stale);
+        StartNotice(sender, Shot(7), during);
+        StartNotice(sender, Shot(8));
+        Post(sender, 8);
+        Wait(() => sender.Status == DiscordStatus.Sent && duty.Calls.Count == 3, "Fresh pair after duty");
+        var fresh = duty.Calls.Skip(1).ToArray();
+        Check(fresh.All(call => call.Json.Contains("Visitor 8") &&
+                JsonDocument.Parse(call.Json).RootElement.GetProperty("embeds").GetArrayLength() == 1) &&
+            fresh[0].Files.Length == 1 && fresh[1].Files.Length == 0 && reads == initialReads + 1,
+            "No replay of pre-duty or in-duty rows");
+        Check(sender.Enabled && dutyOptions.Snapshot() == initial, "Duty exit changes no settings");
+        sender.Pause();
+        var failure = dutyOptions.Snapshot();
+        sender.SetDutyPaused(true);
+        sender.SetDutyPaused(false);
+        Check(sender.Status == DiscordStatus.Paused && Permit(sender) == 0 && sender.TakePauseNotice() &&
+            !sender.TakePauseNotice() && failure == dutyOptions.Snapshot(), "Independent failure pause preserved");
+        sender.SetDutyPaused(true);
+        sender.Resume();
+        Check(sender.Enabled && Permit(sender) == 0, "Manual failure recovery cannot override duty pause");
+        sender.Enabled = false;
+        sender.SetDutyPaused(false);
+        Check(!sender.Enabled && !dutyOptions.DiscordEnabled && Permit(sender) == 0, "Explicit opt-out preserved at duty exit");
+    }
+    var dutyRead = new FakeHttp();
+    var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using (var sender = Pictures(new(), dutyRead, async (_, token) =>
+    {
+        reading.TrySetResult();
+        try { await Task.Delay(Timeout.Infinite, token); }
+        finally { cancelled.TrySetResult(); }
+        return Frame(4);
+    }))
+    {
+        StartNotice(sender, Shot(1));
+        Wait(() => reading.Task.IsCompleted, "Duty test image read started");
+        sender.SetDutyPaused(true);
+        Wait(() => cancelled.Task.IsCompleted, "Duty entry cancels image read");
+        sender.SetDutyPaused(false);
+        Post(sender, 2);
+        Wait(() => sender.Status == DiscordStatus.Sent, "Fresh delivery after cancelled read");
+        Check(dutyRead.Calls.Single().Json.Contains("Visitor 2"), "No fallback after cancelled read");
+    }
+    var dutyUpload = new FakeHttp(async (_, token) => { await Task.Delay(Timeout.Infinite, token); return new(HttpStatusCode.OK); });
+    using (var sender = Pictures(new(), dutyUpload, Fresh))
+    {
+        StartNotice(sender, Shot(3));
+        Wait(() => dutyUpload.Calls.Count == 1 && dutyUpload.Active == 1, "Duty test upload started");
+        Post(sender, 3);
+        sender.SetDutyPaused(true);
+        Wait(() => dutyUpload.Active == 0, "Duty entry cancels active HTTP request");
+        sender.SetDutyPaused(false);
+        Thread.Sleep(160);
+        Check(dutyUpload.Calls.Count == 1 && sender.Status == DiscordStatus.Ready && !sender.TakePauseNotice(),
+            "Cancelled upload never replayed, queued end discarded");
+    }
+    var dutyLimit = new FakeHttp((n, _) => Task.FromResult(n == 1 ?
+        new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("""{"retry_after":0.5}""") } :
+        new HttpResponseMessage(HttpStatusCode.OK)));
+    using (var sender = Start(dutyLimit))
+    {
+        Post(sender, 1);
+        Wait(() => sender.Status == DiscordStatus.RateLimited, "Duty test rate-limit wait");
+        sender.SetDutyPaused(true);
+        sender.SetDutyPaused(false);
+        Post(sender, 2);
+        Wait(() => sender.Status == DiscordStatus.Sent, "Fresh delivery after interrupted backoff");
+        var calls = dutyLimit.Calls.ToArray();
+        Check(calls.Length == 2 && calls[1].Json.Contains("Visitor 2") && calls[1].Tick - calls[0].Tick >= 475,
+            "Discard rate-limited row but retain server deadline");
+    }
+    Console.WriteLine($"{checks - beforeDuty} duty delivery checks passed.");
     Console.WriteLine($"{checks} offline delivery checks passed.");
 }
 finally { root.Delete(true); }

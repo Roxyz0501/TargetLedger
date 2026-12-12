@@ -13,6 +13,7 @@ public sealed class Plugin : IDalamudPlugin
     private const string Command = "/targetledger";
     private readonly IDalamudPluginInterface pi;
     private readonly IClientState client;
+    private readonly IDutyState duty;
     private readonly IObjectTable objects;
     private readonly IFramework framework;
     private readonly ICommandManager commands;
@@ -35,14 +36,17 @@ public sealed class Plugin : IDalamudPlugin
     private int failures, drawFailures, chatFailures;
     private bool reported, recoveryNotice, saturated, registered;
     private volatile bool stopped;
+    private volatile bool dutyPaused;
+    private bool checkDuty;
 
     public Plugin(IDalamudPluginInterface pi, IClientState client, IObjectTable objects,
         IFramework framework, IGameLifecycle lifecycle, IGameInteropProvider interop,
         IDataManager data, ICommandManager commands, IChatGui chat, IPluginLog log,
-        ITextureProvider textures, ITextureReadbackProvider readback)
+        ITextureProvider textures, ITextureReadbackProvider readback, IDutyState duty)
     {
         this.pi = pi;
         this.client = client;
+        this.duty = duty;
         this.objects = objects;
         this.framework = framework;
         this.commands = commands;
@@ -51,6 +55,7 @@ public sealed class Plugin : IDalamudPlugin
         settings = new(pi.ConfigFile.FullName, () => Loc.Resolve(client.ClientLanguage.ToString(), pi.UiLanguage),
             ex => log.Error(ex, "Could not persist Target Ledger settings."));
         recoveryNotice = settings.Recovered;
+        checkDuty = settings.Value.PauseInCombatDuties;
         location = new(data, log);
         var directory = pi.GetPluginConfigDirectory();
         screenshots = new(Path.Combine(directory, "screenshots"), new ViewportCapture(textures, readback).WriteAsync,
@@ -66,7 +71,8 @@ public sealed class Plugin : IDalamudPlugin
         feed = new(interop, framework, objects, settings.Value);
         present = IsPresent;
         here = () => CaptureEnd(null);
-        window = new(pi, settings.Value, history, () => book.Active, Failed, Retry, discord, screenshots);
+        window = new(pi, settings.Value, history, () => book.Active, Failed, Retry, discord, screenshots,
+            () => dutyPaused && settings.Value.Enabled);
         command = new((_, _) => { if (drawFailures >= 3) RecoverDraw(); else window.Toggle(); }) { HelpMessage = window.Help };
         try
         {
@@ -111,7 +117,9 @@ public sealed class Plugin : IDalamudPlugin
             var enabled = config.Enabled;
             var notify = config.ChatEnabled;
             var capture = config.ScreenshotsEnabled;
+            var pause = config.PauseInCombatDuties;
             window.Draw();
+            if (pause != config.PauseInCombatDuties) DutySettingChanged();
             if (capture && !config.ScreenshotsEnabled) screenshots.CancelPending();
             if (notify != config.ChatEnabled) chatFailures = 0;
             if (language != config.Language) command.HelpMessage = window.Help;
@@ -160,7 +168,7 @@ public sealed class Plugin : IDalamudPlugin
             if (feed.Current != null) End(EndReason.Interrupted);
             return;
         }
-        if (!settings.Value.Enabled || now < nextAttempt) return;
+        if (!settings.Value.Enabled || now < nextAttempt || (dutyPaused && !checkDuty)) return;
         // Idle path: no object reads, allocations, name resolution or storage work.
         if (feed.Current != null && !feed.HasPending && (book.Active.Count == 0 || now < nextCheck)) return;
         if (feed.Current == null && now < nextBind) return;
@@ -172,7 +180,14 @@ public sealed class Plugin : IDalamudPlugin
                 if (feed.Current == null)
                 {
                     nextBind = now + 500;
-                    if (!client.IsLoggedIn || objects.LocalPlayer is not { } me || !Actor.Valid(me.EntityId) ||
+                    if (!client.IsLoggedIn) return;
+                    if (checkDuty)
+                    {
+                        if (client.TerritoryType == 0) return;
+                        CheckCurrentDuty();
+                        if (dutyPaused) return;
+                    }
+                    if (objects.LocalPlayer is not { } me || !Actor.Valid(me.EntityId) ||
                         !Actor.Valid((uint)me.GameObjectId) || string.IsNullOrWhiteSpace(me.Name.TextValue)) return;
                     feed.Install();
                     feed.Bind(new(me.GameObjectId, location.Identity(me.Name.TextValue, (ushort)me.HomeWorld.RowId),
@@ -196,7 +211,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void NotifyChat(string player, Location place, TargetSession? ended = null)
     {
-        if (stopped || !settings.Value.ChatEnabled || chatFailures >= 3) return;
+        if (stopped || dutyPaused || !settings.Value.ChatEnabled || chatFailures >= 3) return;
         try
         {
             var language = settings.Value.Language;
@@ -272,9 +287,84 @@ public sealed class Plugin : IDalamudPlugin
                 feed.Bind(me with { Area = new(client.TerritoryType, id) });
     }
 
+    // Keep this state independent of Enabled. A wipe, a boss dying or a floor
+    // change must not resume observation while still inside a combat duty.
+    private void SetDutyPaused(bool pause)
+    {
+        checkDuty = false;
+        if (dutyPaused == pause) return;
+        dutyPaused = pause;
+        discord.SetDutyPaused(pause);
+        nextBind = 0;
+    }
+
+    private void CheckCurrentDuty()
+    {
+        var territory = location.Territory(client.TerritoryType);
+        SetDutyPaused(CombatDuty.Contains(territory, duty.ContentFinderCondition.ValueNullable));
+    }
+
+    private void DutySettingChanged()
+    {
+        lock (gate)
+        {
+            if (stopped) return;
+            if (!settings.Value.PauseInCombatDuties)
+            {
+                SetDutyPaused(false);
+                return;
+            }
+            // On enable resolve immediately, even if the user joined mid-duty.
+            if (!client.IsLoggedIn || client.TerritoryType == 0)
+            {
+                if (feed.Current != null)
+                {
+                    SetDutyPaused(true);
+                    End(EndReason.CombatDuty);
+                }
+                checkDuty = true;
+                return;
+            }
+            try { CheckCurrentDuty(); }
+            catch (Exception ex) { DeferDutyCheck(ex); }
+            if (dutyPaused) End(EndReason.CombatDuty);
+        }
+    }
+
+    private void DeferDutyCheck(Exception ex)
+    {
+        // Fail closed until the regular bounded bind/retry path resolves the zone.
+        SetDutyPaused(true);
+        checkDuty = true;
+        log.Warning(ex, "Unable to resolve the current duty. Observation suspended until recheck.");
+    }
+
+    private void Zone(ZoneInitEventArgs zone)
+    {
+        lock (gate)
+        {
+            if (stopped) return;
+            // ZoneInit is raised before ClientState switches to the new territory.
+            if (settings.Value.PauseInCombatDuties)
+            {
+                try { SetDutyPaused(CombatDuty.Contains(zone.TerritoryType.ValueNullable, zone.ContentFinderCondition.ValueNullable)); }
+                catch (Exception ex) { DeferDutyCheck(ex); }
+            }
+            End(dutyPaused ? EndReason.CombatDuty : EndReason.Zone);
+        }
+    }
+
     private void Login() => End(EndReason.Logout);
-    private void Zone(ZoneInitEventArgs _) => End(EndReason.Zone);
-    private void Logout(int type, int code) { End(EndReason.Logout); Flush(); }
+    private void Logout(int type, int code)
+    {
+        lock (gate)
+        {
+            End(EndReason.Logout);
+            SetDutyPaused(false);
+            checkDuty = settings.Value.PauseInCombatDuties;
+        }
+        Flush();
+    }
     private void Flush() { history.Flush(); settings.Flush(); }
 
     private void End(EndReason reason)
@@ -285,6 +375,9 @@ public sealed class Plugin : IDalamudPlugin
             feed.Bind(null);
             screenshots.CancelPending();
             nextBind = 0;
+            // Preserve edges already observed before unbinding, including releases.
+            // The duty gate suppresses chat and webhook output, and Drain never
+            // requests an image on this path.
             Drain();
             if (book.Active.Count == 0) return;
             var lastMap = area is { } a ? location.Read(a, null, null) : null;

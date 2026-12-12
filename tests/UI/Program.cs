@@ -33,6 +33,8 @@ internal static unsafe class Program
             Check(Loc.Messages.ContainsKey(key), key);
         foreach (string key in new[] { "ShotsEnabled", "ShotsPrivacy", "ShotsDiscord", "ShotsBusy", "ShotsPaused", "ShotsMissing" })
             Check(Loc.Messages.ContainsKey(key), key);
+        foreach (string key in new[] { "PauseInCombatDuties", "DutyPauseHelp", "DutyPaused", "CombatDuty" })
+            Check(Loc.Messages.ContainsKey(key), key);
         foreach (var (key, row) in Loc.Messages)
         {
             Check(row.Length == 7, key);
@@ -70,6 +72,8 @@ internal static unsafe class Program
         Check(rowData.StartZone == "UTC+09:00" && rowData.Elapsed(0) == "00:00:00.554", "local time");
         Check(rowData.From.Other == "相手   X 20.0   Y 21.5" && rowData.To?.Other == "相手   —", "map positions");
         Check(rowData.Reason == "見失い" && !rowData.Confirmed, "end reason");
+        var interrupted = new LedgerRow(example with { Reason = EndReason.CombatDuty }, 0);
+        Check(interrupted.Reason == "戦闘コンテンツ" && !interrupted.Confirmed, "combat duty reason");
         var target = new ActiveTarget(example.Owner, example.Player, start, origin, 500, Guid.NewGuid());
         var live = new LedgerRow(target, 0);
         var duration = live.Elapsed(501);
@@ -105,7 +109,9 @@ internal static unsafe class Program
         var pi = DispatchProxy.Create<IDalamudPluginInterface, FontHost>();
         var discord = new FakeDiscord();
         var screenshots = new FakeScreenshots();
-        using var ui = new LedgerWindow(pi, config, history, () => targets, () => false, () => { }, discord, screenshots);
+        bool inDuty = false;
+        using var ui = new LedgerWindow(pi, config, history, () => targets, () => false, () => { }, discord, screenshots,
+            () => inDuty && config.PauseInCombatDuties);
         io.Fonts.Build();
         string glyphs = string.Concat(Loc.Messages.Values.SelectMany(row => row))
             + string.Concat(StandardPluginTabs.Languages.Select(l => l.SelfName)) + "—";
@@ -166,6 +172,19 @@ internal static unsafe class Program
             ui.OpenSettings();
             Frame(); Frame(); Frame();
             Check(Bar().SelectedTabId == Bar().Tabs[2].ID, "settings focus");
+            float tabY = Bar().BarRect.Min.Y;
+            inDuty = true;
+            Frame();
+            Check(!config.PauseInCombatDuties && Bar().BarRect.Min.Y == tabY, "pause defaults off " + code);
+            config.PauseInCombatDuties = true;
+            Frame(); Frame();
+            Check(Bar().BarRect.Min.Y > tabY, "paused banner visible " + code);
+            Check((int)typeof(LedgerWindow).GetField("count", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ui)! == 0,
+                "paused UI hides any stale active count " + code);
+            inDuty = false;
+            Frame(); Frame();
+            Check(Bar().BarRect.Min.Y == tabY && config.PauseInCombatDuties, "resume preserves preference " + code);
+            config.PauseInCombatDuties = false;
             foreach (var status in Enum.GetValues<DiscordStatus>())
             {
                 discord.Status = status;
@@ -275,6 +294,20 @@ internal static unsafe class Program
         Frame();
         ui.OpenSettings();
         Frame(); Frame(); Frame();
+        var baseY = Bar().BarRect.Min.Y;
+        var initialVertices = ImGui.GetDrawData().TotalVtxCount;
+        Click(246, 14);
+        Check(config.PauseInCombatDuties && config.Enabled && config.ChatEnabled, "user opts in without muting chat");
+        Check(Bar().BarRect.Min.Y == baseY, "not paused outside combat duties");
+        Check(ImGui.GetDrawData().TotalVtxCount > initialVertices + 80, "duty tooltip on hover");
+        io.AddMousePosEvent(5, 5);
+        inDuty = true;
+        Frame(); Frame();
+        Check(Bar().BarRect.Min.Y > baseY, "active duty pause shown");
+        Click(246, 14);
+        Check(!config.PauseInCombatDuties && config.Enabled && config.ChatEnabled && Bar().BarRect.Min.Y == baseY,
+            "explicit opt-out while in duty");
+        inDuty = false;
         Check(!config.ScreenshotsEnabled, "capture defaults off");
         Click(12, 158);
         Check(config.ScreenshotsEnabled && !discord.Enabled && discord.Tests == 0, "capture opt-in independent of Discord");

@@ -22,6 +22,15 @@
 
 時刻は記録したPCの現地時刻です。日時にカーソルを合わせるとUTCとの時差、マップ名に合わせるとエリアIDとマップIDが分かります。継続時間は端末の時刻調整とは独立して計測します。
 
+## 戦闘コンテンツ中の自動停止
+
+`/targetledger` →「設定」で **「戦闘コンテンツ中は記録を一時停止する」** をオンにします。初期状態はオフです。
+
+- ダンジョン、討伐・討滅戦、レイド、PvP、ディープダンジョン、エウレカやボズヤなどで、入場から退出まで記録・チャット通知・Discordの自動通知・撮影を止めます。戦闘開始前や全滅後も停止を維持し、画面上部に停止中と表示します。
+- 通常フィールドでの戦闘、街、ウルヴズジェイル係船場、オーシャンフィッシングやドマ式麻雀などでは止まりません。
+- 一時停止時に進行中の記録は「戦闘コンテンツ」で閉じます。送信待ちの通知や未完了の撮影を取り消します。履歴や保存済み画像は引き続き閲覧できます。
+- 退出するか、この設定をオフにすると、次にターゲットされたときから記録します。記録自体を手動でオフにしている場合はオフのままです。
+
 ## チャット通知と地図フラッグ
 
 ターゲットの開始と終了を自分のチャット欄に1回ずつ表示します。終了通知には継続時間（時・分・秒・ミリ秒）と終了理由が入ります。初期状態はオンです。
@@ -77,6 +86,8 @@ URLは伏せ字で入力し、Windowsのユーザー単位で暗号化して設�
 Open **/targetledger** to review players who targeted you. Install **Target Ledger** from the shared repository above using `/xlsettings` and `/xlplugins`. Recording starts enabled. **Targeting you** shows current observations. **History** shows one row per completed observation with both names and home worlds, local timestamps, elapsed time, end reason and map coordinates at both ends. Filter by start date or press Enter to search by name, world or map. Use **Settings** to pause.
 
 Only hard target changes seen by this client can be recorded. Existing targets at startup and changes outside client visibility can be missed. Lost sight and zoning mark the end of observation. Unknown positions show a dash. Both positions use your current map. Local unencrypted history is shared by characters using the same configuration folder and retained until removed. Movement between endpoints is never recorded.
+
+**Pause recording in combat duties** is off by default in Settings. Enable it to suspend recording, chat notices, automatic Discord posts and screenshots throughout dungeons, trials, raids, PvP and other combat duties, including downtime between fights. Entering closes open observations and cancels pending notifications and captures. History stays available. Leaving automatically resumes observation of new targets if recording is enabled. Outdoor combat, gathering activities and Gold Saucer games are unaffected.
 
 **Local chat notices are on by default.** Each observation produces a start and end notice. The latter includes elapsed time and the end reason. Click the coordinates marked **Player** or **You** to flag that position at the time of the notice. Missing positions are omitted. Disable chat notices under Settings independently of recording and Discord.
 

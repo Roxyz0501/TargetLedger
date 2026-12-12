@@ -22,12 +22,27 @@
 
 時刻は記録したPCの現地時刻です。日時にカーソルを合わせるとUTCとの時差、マップ名に合わせるとエリアIDとマップIDが分かります。継続時間は端末の時刻調整とは独立して計測します。
 
+## Discordへの通知（任意）
+
+初期状態はオフです。自分と相手のキャラクター名とホームワールド、開始・終了日時、継続時間、終了理由、マップと双方の座標を投稿します。宛先チャンネルの閲覧権限を確認してから有効にしてください。
+
+1. Discordで通知先のチャンネル用にWebhookを作成し、URLをコピーします。
+2. `/targetledger` →「設定」→「Discord」でURLを貼り付け、「URL を設定」を押します。
+3. 「サンプルでテスト送信」を押して宛先を確認します。テストでは接続確認のメッセージだけを送ります。
+4. 「新しい記録を Discord に送る」をオンにします。同じ設定フォルダーを使う全キャラクターに適用されます。
+
+オンにした後に開始した観測が終了し、PC内への保存が成功すると送信します。短時間に重なった場合は最大5件を1通にまとめます。以前の履歴は送りません。オフにするかURLを変更・削除すると送信待ちの分は取り消されます。送信済みのメッセージはDiscordに残ります。URLを変更した場合は、もう一度オンにしてください。
+
+URLは伏せ字で入力し、Windowsのユーザー単位で暗号化して設定に保存します。変更前の暗号化済み設定がバックアップに最大3世代残ります。バックアップからの自動復元時には通知がオフになります。URLを無効にするにはDiscord側でWebhookを削除してください。
+
+通信障害・送信待ちの上限・終了処理で通知が届かないことがあります。結果不明の投稿は自動で再送しません。送信が一時停止したら、Webhookと接続を確認し、設定から再開してください。PC内の履歴は引き続き記録されます。
+
 ## 観測範囲と保存
 
 - ゲームが通知した他プレイヤーの通常ターゲットの変更が対象です。導入・再開前から続くターゲット、視線やフォーカスターゲット、NPC、クライアントに届かない操作は記録できません。記録時刻には通信や処理の遅れが含まれます。
 - 対象が自分から外れたことを確認した場合は「解除」です。「見失い」「エリア移動」「ログアウト」などは観測を終えた時刻です。相手が実際に解除した時刻は不明です。取得できない座標は「—」で示します。相手の座標も自分がいる階層の地図に投影します。
 - 開始・終了時にだけ位置を読み取ります。移動経路の保存や周囲全員の定期走査は行いません。記録中の相手に限り、画面内のオブジェクトがまだ存在するかを毎秒1回確認します。
-- 終了した記録はプラグイン設定フォルダーの `history/yyyy-MM-dd.sqlite` に開始日ごとに保存します。同じPCの同じ設定フォルダーを使うキャラクター間で履歴を共有します。キャラクター名や地点を含む平文のローカルデータです。自動削除や外部送信はありません。アカウントIDやコンテンツIDは保存しません。
+- 終了した記録はプラグイン設定フォルダーの `history/yyyy-MM-dd.sqlite` に開始日ごとに保存します。同じPCの同じ設定フォルダーを使うキャラクター間で履歴を共有します。キャラクター名や地点を含む平文のローカルデータです。自動削除はありません。アカウントIDやコンテンツIDは保存しません。
 - 設定は変更があれば60秒ごととログアウト・正常終了時に保存します。強制終了すると、進行中や書き込み待ちの記録と未保存の設定は失われる場合があります。
 - 初回の表示言語はゲーム、Dalamud、英語の順で決まります。保存済みの選択を優先します。マップ名は記録時のゲームデータの言語のままです。
 
@@ -35,7 +50,9 @@
 
 Open **/targetledger** to review players who targeted you. Install **Target Ledger** from the shared repository above using `/xlsettings` and `/xlplugins`. Recording starts enabled. **Targeting you** shows current observations. **History** shows one row per completed observation with both names and home worlds, local timestamps, elapsed time, end reason and map coordinates at both ends. Filter by start date or press Enter to search by name, world or map. Use **Settings** to pause.
 
-Only hard target changes seen by this client can be recorded. Existing targets at startup and changes outside client visibility can be missed. Lost sight and zoning mark the end of observation. Unknown positions show a dash. Both positions use your current map. Local unencrypted history is shared by characters using the same configuration folder and retained until removed. No uploads or tracking between endpoints.
+Only hard target changes seen by this client can be recorded. Existing targets at startup and changes outside client visibility can be missed. Lost sight and zoning mark the end of observation. Unknown positions show a dash. Both positions use your current map. Local unencrypted history is shared by characters using the same configuration folder and retained until removed. Movement between endpoints is never recorded.
+
+**Discord notifications are optional and off by default.** Paste a Discord webhook URL under **Settings → Discord**, apply it and send a sample message to confirm the destination. The test contains no character data. Enable **Send new entries to Discord** to post both names and home worlds, times, duration, end reason, maps and coordinates for new observations after local storage succeeds. Anyone with channel access may see those details. This setting applies to all characters using the same configuration folder. Previous history is never uploaded. The URL is protected with Windows user-scoped encryption, including in up to three backup generations. Changing the URL requires enabling notifications again. Revoke a URL in Discord to invalidate it. Delivery is best effort. A connection failure can leave a local entry without a Discord post.
 
 **Language settings** offers Japanese, English, German, French, Korean, Simplified Chinese and Traditional Chinese. First launch checks the game, then Dalamud, then English. Saved choices persist. Map names retain the game language used at capture.
 

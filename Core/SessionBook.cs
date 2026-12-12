@@ -18,8 +18,9 @@ internal static class TargetChange
         => local != 0 && Actor.Valid(source) && source != (uint)local && (before == local) != (after == local);
 }
 
-internal sealed class SessionBook(Action<TargetSession> publish)
+internal sealed class SessionBook(Action<TargetSession, long> publish)
 {
+    public SessionBook(Action<TargetSession> publish) : this((row, _) => publish(row)) { }
     private readonly Dictionary<ushort, (Actor Actor, ActiveTarget Row)> open = [];
     private readonly List<ActiveTarget> rows = [];
     private readonly List<Actor> lost = [];
@@ -48,7 +49,7 @@ internal sealed class SessionBook(Action<TargetSession> publish)
         // coordinate as an end coordinate, or label a lost observation as a release.
         var to = location ?? row.From with { Self = null, Other = null };
         publish(new(Guid.NewGuid(), row.Owner, row.Player, row.Start, at.Wall,
-            Math.Max(0, at.Tick - row.StartTick), row.From, to, reason));
+            Math.Max(0, at.Tick - row.StartTick), row.From, to, reason), row.StartTick);
     }
 
     public void CheckMissing(Func<Actor, bool> present, Func<Location?> lastLocation, Stamp at)

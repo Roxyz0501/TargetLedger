@@ -2,12 +2,12 @@
   "Author": "Roxyz0501",
   "Name": "Target Ledger",
   "InternalName": "TargetLedger",
-  "AssemblyVersion": "1.0.0.0",
+  "AssemblyVersion": "1.0.1.0",
   "DalamudApiLevel": 15,
   "ApplicableVersion": "any",
   "RepoUrl": "https://github.com/Roxyz0501/TargetLedger",
   "IconUrl": "https://raw.githubusercontent.com/Roxyz0501/TargetLedger/main/images/icon.png",
   "Punchline": "See who targeted you, when, for how long and where.",
-  "Description": "Open /targetledger to see other players targeting you and search observed sessions by date, name, world or map. Keeps times and map coordinates on this PC. Distinguishes loss of visibility from a confirmed target change.",
-  "Tags": ["target", "history", "map", "ターゲット", "履歴"]
+  "Description": "Open /targetledger to review local target sessions by date, name, world or map. See both players’ coordinates and distinguish losing sight from a confirmed target change. Optional Discord webhook notifications send new completed observations only.",
+  "Tags": ["target", "history", "map", "discord", "ターゲット", "履歴"]
 }

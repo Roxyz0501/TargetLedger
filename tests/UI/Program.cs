@@ -36,6 +36,7 @@ internal static unsafe class Program
                 Check(!string.IsNullOrWhiteSpace(value) && !value.Contains('{') && !value.Contains('}'), key);
         }
         foreach (var reason in Enum.GetNames<EndReason>()) Check(Loc.Messages.ContainsKey(reason), reason);
+        foreach (var status in Enum.GetNames<DiscordStatus>()) Check(Loc.Messages.ContainsKey("Discord" + status), status);
         var start = new DateTimeOffset(2026, 1, 1, 23, 59, 59, 750, TimeSpan.FromHours(9));
         var origin = new Location(42, 9, "Demo map", new Point(11.3f, 35.4f), new Point(20, 21.5f));
         var to = origin with { Other = null };
@@ -78,7 +79,8 @@ internal static unsafe class Program
         var targets = new List<ActiveTarget> { active };
         var config = new Configuration { Language = "ja" };
         var pi = DispatchProxy.Create<IDalamudPluginInterface, FontHost>();
-        using var ui = new LedgerWindow(pi, config, history, () => targets, () => false, () => { });
+        var discord = new FakeDiscord();
+        using var ui = new LedgerWindow(pi, config, history, () => targets, () => false, () => { }, discord);
         io.Fonts.Build();
         string glyphs = string.Concat(Loc.Messages.Values.SelectMany(row => row))
             + string.Concat(StandardPluginTabs.Languages.Select(l => l.SelfName)) + "—";
@@ -139,11 +141,20 @@ internal static unsafe class Program
             ui.OpenSettings();
             Frame(); Frame(); Frame();
             Check(Bar().SelectedTabId == Bar().Tabs[2].ID, "settings focus");
+            foreach (var status in Enum.GetValues<DiscordStatus>())
+            {
+                discord.Status = status;
+                Frame();
+                Check(ImGui.GetDrawData().TotalVtxCount > 0, $"Discord UI {code} {status}");
+            }
+            discord.Status = DiscordStatus.Off;
             Tab(3);
             Tab(4);
             Tab(0);
         }
         Check(ReferenceEquals(snapshot, history.Page) && rev == history.Revision, "switching tabs does not reload or write");
+        Check(!discord.Enabled && !discord.Configured && discord.Tests + discord.Applies + discord.Clears + discord.Resumes == 0,
+            "no implicit Discord operations on any status, tab or language");
         config.Language = "ja";
         Frame(); Frame();
         var panel = Bar().BarRect;
@@ -163,6 +174,75 @@ internal static unsafe class Program
         Check(SpinWait.SpinUntil(() => !history.Loading, 3000) && history.Page?.Rows.Length == 1
             && history.Page.Rows[0].Player == "Viewer 72@Test", "native search on Enter");
         Frame();
+        Tab(2);
+        // Offsets from the tab bar in the Japanese 17 px UI fixture.
+        void Click(float x, float y)
+        {
+            var bar = Bar().BarRect;
+            io.AddMousePosEvent(bar.Min.X + x, bar.Max.Y + y);
+            Frame();
+            io.AddMouseButtonEvent(0, true);
+            Frame();
+            io.AddMouseButtonEvent(0, false);
+            Frame(); Frame();
+        }
+        byte[] draft = (byte[])typeof(LedgerWindow).GetField("urlDraft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ui)!;
+        void TypeUrl(string example)
+        {
+            Click(25, 150);
+            foreach (char c in example) io.AddInputCharacter(c);
+            Frame(); Frame();
+            Check(draft[0] != 0, "pending draft");
+            // Verify the actual submitted glyphs rather than relying on a field flag.
+            var star = FontHost.Fonts[0].FindGlyphNoFallback('*');
+            var draw = ImGui.GetDrawData();
+            int stars = 0;
+            for (int i = 0; i < draw.CmdListsCount; ++i)
+            {
+                var vertices = new ImDrawListPtr(draw.CmdLists[i]).VtxBuffer;
+                for (int n = 0; n < vertices.Size; ++n)
+                    if (vertices[n].Uv.X == star->U0 && vertices[n].Uv.Y == star->V0) stars++;
+            }
+            Check(stars == example.Length, "one mask glyph drawn per input character");
+        }
+        Click(30, 209);
+        Click(12, 182);
+        Check(!discord.Enabled && discord.Tests == 0, "unconfigured actions disabled");
+        TypeUrl("sample");
+        Check(discord.Applies == 0 && discord.Tests == 0, "paste is not apply or send");
+        Click(400, 150);
+        Check(discord.Configured && !discord.Enabled && discord.Applies == 1 && discord.Tests == 0, "URL setup is opt-in");
+        Check(draft.All(b => b == 0), "clear applied URL from buffer");
+        Click(30, 209);
+        Check(discord.Tests == 1 && !discord.Enabled, "test only on click while automatic delivery is off");
+        Click(12, 182);
+        Check(discord.Enabled, "explicit enable");
+        TypeUrl("bad");
+        Click(400, 150);
+        Check(draft.All(b => b == 0) && discord.Status == DiscordStatus.Invalid && discord.Enabled,
+            "invalid input is discarded, old setting retained");
+        TypeUrl("replacement");
+        discord.Status = DiscordStatus.Paused;
+        Click(148, 209);
+        Check(discord.Resumes == 0, "cannot resume previous endpoint with replacement pending");
+        Click(400, 150);
+        Check(draft.All(b => b == 0) && discord.Configured && !discord.Enabled && discord.Applies == 3,
+            "replace URL and discard draft");
+        Click(12, 182);
+        discord.Status = DiscordStatus.Paused;
+        Click(30, 209);
+        Check(discord.Tests == 1, "paused test disabled");
+        Click(148, 209);
+        Check(discord.Resumes == 1 && discord.Status == DiscordStatus.Ready, "manual resume");
+        Click(480, 150);
+        Check(!discord.Configured && !discord.Enabled && discord.Clears == 1, "clear URL");
+        TypeUrl("unsaved");
+        ui.Toggle();
+        Check(draft.All(b => b == 0), "closing clears unfinished draft");
+        Frame();
+        ui.OpenSettings();
+        Frame(); Frame();
+        Check(draft.All(b => b == 0), "reopening does not repopulate the URL");
         ui.Toggle();
         long idle = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 5000; ++i) ui.Draw();

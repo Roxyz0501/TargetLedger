@@ -7,12 +7,14 @@ namespace TargetLedger;
 internal sealed record HistoryPage(DateOnly? Date, string Search, int Number, TargetSession[] Rows, bool HasNext, DateOnly[] Dates);
 
 // Only completed sessions enter this queue. No timer or worker survives an idle queue.
-internal sealed class HistoryStore(string root) : IDisposable
+internal sealed class HistoryStore(string root, Action<TargetSession, long>? committed = null,
+    Action? notificationFailed = null) : IDisposable
 {
     private const int Capacity = 2048, Batch = 64, DelayMs = 500, PageSize = 50;
     private const string DateFormat = "yyyy-MM-dd";
     private readonly object gate = new();
-    private readonly Queue<(TargetSession Row, long Tick)> pending = new();
+    private readonly record struct Pending(TargetSession Row, long Tick, long Route);
+    private readonly Queue<Pending> pending = new();
     private Task? writer, reader;
     private TaskCompletionSource? wake;
     private bool stopping, flushing;
@@ -36,12 +38,12 @@ internal sealed class HistoryStore(string root) : IDisposable
     private static string Terms(TargetSession row) =>
         string.Join('\n', row.Player, row.Owner, row.From.Map, row.To.Map).ToUpperInvariant();
 
-    public bool TryAdd(TargetSession session)
+    public bool TryAdd(TargetSession session, long route = 0)
     {
         lock (gate)
         {
             if (stopping || pending.Count >= Capacity) return false;
-            pending.Enqueue((session, Environment.TickCount64));
+            pending.Enqueue(new(session, Environment.TickCount64, route));
             if (!Failed) writer ??= Task.Run(WriteLoop);
             if (pending.Count >= Batch) wake?.TrySetResult();
             return true;
@@ -94,18 +96,19 @@ internal sealed class HistoryStore(string root) : IDisposable
                 using var timer = new Timer(_ => signal.TrySetResult(), null, remaining, Timeout.Infinite);
                 await signal.Task.ConfigureAwait(false);
             }
-            TargetSession[] batch;
+            Pending[] batch;
             lock (gate)
             {
                 wake = null;
-                batch = pending.Take(Batch).Select(item => item.Row).ToArray();
+                batch = pending.Take(Batch).ToArray();
             }
+            var saved = false;
             for (int attempt = 1; ; attempt++)
             {
                 try
                 {
                     Directory.CreateDirectory(root);
-                    var groups = batch.ToLookup(row => DateOnly.FromDateTime(row.Start.DateTime));
+                    var groups = batch.ToLookup(item => DateOnly.FromDateTime(item.Row.Start.DateTime), item => item.Row);
                     foreach (var group in groups)
                     {
                         using var db = new DailyFile(PathFor(group.Key), writable: true);
@@ -126,12 +129,28 @@ internal sealed class HistoryStore(string root) : IDisposable
                         }
                         Interlocked.Increment(ref revision);
                     }
+                    saved = true;
                     break;
                 }
                 catch (Exception ex)
                 {
                     if (attempt == 3) { writeError = ex.Message; break; }
                     await Task.Delay(125 * attempt).ConfigureAwait(false);
+                }
+            }
+            // Keep the notification boundary outside the transaction and its retry loop.
+            // A partial multi-day commit cannot produce a duplicate notification.
+            if (saved && committed != null)
+            {
+                try
+                {
+                    foreach (var item in batch)
+                        if (item.Route != 0) committed(item.Row, item.Route);
+                }
+                catch (Exception)
+                {
+                    // Optional delivery must never terminate the local history writer.
+                    notificationFailed?.Invoke();
                 }
             }
         }

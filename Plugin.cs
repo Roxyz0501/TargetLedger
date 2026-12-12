@@ -20,6 +20,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly IPluginLog log;
     private readonly ConfigurationStore settings;
     private readonly HistoryStore history;
+    private readonly DiscordSender discord;
     private readonly SessionBook book;
     private readonly LedgerWindow window;
     private readonly GameLocation location;
@@ -49,12 +50,13 @@ public sealed class Plugin : IDalamudPlugin
             ex => log.Error(ex, "Could not persist Target Ledger settings."));
         recoveryNotice = settings.Recovered;
         location = new(data, log);
-        history = new(Path.Combine(pi.GetPluginConfigDirectory(), "history"));
-        book = new(row => { if (!history.TryAdd(row)) saturated = true; });
+        discord = new(settings.Value);
+        history = new(Path.Combine(pi.GetPluginConfigDirectory(), "history"), discord.OnCommitted, discord.Pause);
+        book = new((row, started) => { if (!history.TryAdd(row, discord.RouteFor(started))) saturated = true; });
         feed = new(interop, framework, objects, settings.Value);
         present = IsPresent;
         here = () => CaptureEnd(null);
-        window = new(pi, settings.Value, history, () => book.Active, Failed, Retry);
+        window = new(pi, settings.Value, history, () => book.Active, Failed, Retry, discord);
         command = new((_, _) => { if (drawFailures >= 3) RecoverDraw(); else window.Toggle(); }) { HelpMessage = window.Help };
         try
         {
@@ -122,6 +124,8 @@ public sealed class Plugin : IDalamudPlugin
         if (stopped) return;
         var now = Environment.TickCount64;
         settings.Tick(now);
+        if (discord.TakePauseNotice()) chat.PrintError(Loc.Get(settings.Value.Language, "DiscordNotice"));
+        if (discord.TakeOverflowNotice()) chat.PrintError("Target Ledger · Discord  " + Loc.Get(settings.Value.Language, "DiscordFull"));
         if (recoveryNotice)
         {
             recoveryNotice = false;
@@ -241,7 +245,9 @@ public sealed class Plugin : IDalamudPlugin
             if (stopped) return;
             stopped = true;
             End(EndReason.Unloaded);
-            Flush();
+            history.Flush();
+            discord.Dispose();
+            settings.Flush();
         }
     }
 

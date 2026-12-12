@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
+using System.Text.Json;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
@@ -182,6 +183,92 @@ try
         for (int i = 0; i < 10; i++) broken.Flush();
         Check(broken.Failed && notices == 2 && broken.Writes == 0, "stop after three failures");
     }
+
+    // Exercise only the configuration boundary and Windows DPAPI with opaque fake
+    // strings. There is no endpoint, sender or network operation in these tests.
+    var initialChecks = checks;
+    var cfg = Path.Combine(sandbox.FullName, "discord.json");
+    File.WriteAllText(cfg, """{"Enabled":false,"Language":"de"}""");
+    const string fakeA = "synthetic-config-fixture-A", fakeB = "synthetic-config-fixture-B";
+    ConfigurationStore OpenSettings() => new(cfg, () => "ja", ex => throw ex);
+    string Cipher()
+    {
+        using var json = JsonDocument.Parse(File.ReadAllBytes(cfg));
+        return json.RootElement.GetProperty("ProtectedWebhook").GetString()!;
+    }
+    void CheckNoPlaintext()
+    {
+        foreach (var path in Directory.EnumerateFiles(sandbox.FullName, "discord.json*"))
+        {
+            var text = File.ReadAllText(path);
+            Check(!text.Contains(fakeA) && !text.Contains(fakeB), "Cleartext in settings or backup");
+        }
+    }
+    using (var legacy = OpenSettings())
+    {
+        var c = legacy.Value;
+        Check(!c.Enabled && c.Language == "de" && !c.DiscordEnabled && c.ReadWebhook() == null && !c.DiscordLocked, "Legacy defaults");
+        c.DiscordEnabled = true;
+        legacy.Flush();
+        Check(!c.DiscordEnabled && legacy.Writes == 0, "No enable without endpoint, no migration churn");
+        long deadline = Environment.TickCount64 + 60000;
+        Check(c.SetWebhook(fakeA) && c.HasWebhook && !c.DiscordEnabled, "Protect without auto-enable");
+        c.DiscordEnabled = true;
+        Check(c.DiscordEnabled && legacy.Writes == 0 && !c.Snapshot().ToString().Contains(fakeA), "No immediate write or secret in diagnostics");
+        legacy.Tick(deadline);
+        Check(legacy.Writes == 1 && c.ReadWebhook() == fakeA && !c.Snapshot().ToString().Contains(Cipher()), "DPAPI round trip");
+        string encrypted = Cipher();
+        Check(c.SetWebhook(fakeA) && c.DiscordEnabled, "Same endpoint preserves consent");
+        legacy.Tick(deadline + 60000);
+        Check(legacy.Writes == 1 && Cipher() == encrypted, "Same endpoint keeps ciphertext");
+    }
+    using (var loaded = OpenSettings())
+    {
+        var c = loaded.Value;
+        Check(!c.DiscordEnabled && c.ReadWebhook() == fakeA && c.DiscordEnabled, "Enabled only after opening saved secret");
+        Check(c.SetWebhook(fakeA) && c.DiscordEnabled, "Same endpoint after restart");
+        loaded.Flush();
+        Check(loaded.Writes == 0, "No rewrite after restart");
+        Check(c.SetWebhook(fakeB) && !c.DiscordEnabled && c.ReadWebhook() == fakeB, "Destination change revokes consent");
+        c.DiscordEnabled = true;
+        foreach (var lang in new[] { "ko", "fr", "en", "ja" }) { c.Language = lang; loaded.Flush(); }
+        Check(sandbox.GetFiles("discord.json.bak.*").Length == 3, "Encrypted backups bounded");
+    }
+    CheckNoPlaintext();
+    File.WriteAllText(cfg, "!");
+    using (var fallback = OpenSettings())
+    {
+        var c = fallback.Value;
+        Check(fallback.Recovered && !fallback.Reset && c.ReadWebhook() == fakeB && !c.DiscordEnabled, "Recovery requires new opt-in");
+        Check(fallback.Writes == 1 && c.Language == "en", "Recovery persisted");
+    }
+    using (var reopened = OpenSettings())
+    {
+        Check(reopened.Value.ReadWebhook() == fakeB && !reopened.Value.DiscordEnabled, "Consent remains off after restart");
+        reopened.Value.DiscordEnabled = true;
+    }
+    var damaged = Convert.FromBase64String(Cipher());
+    damaged[^1] ^= 0x40;
+    File.WriteAllText(cfg, JsonSerializer.Serialize(new Settings(false, "en", true, Convert.ToBase64String(damaged))));
+    using (var invalid = OpenSettings())
+    {
+        var c = invalid.Value;
+        Check(c.ReadWebhook() == null && c.DiscordLocked && !c.HasWebhook && !c.DiscordEnabled, "Tampered ciphertext blocked");
+        c.DiscordEnabled = true;
+        Check(!c.DiscordEnabled && c.SetWebhook(fakeA) && !c.DiscordLocked && !c.DiscordEnabled, "Replace damaged secret explicitly");
+        c.DiscordEnabled = true;
+        Check(!c.SetWebhook(new string('x', 2049)) && c.DiscordLocked && !c.DiscordEnabled, "Protection failure closes gate");
+        Check(c.SetWebhook(null) && !c.DiscordLocked && !c.HasWebhook && c.ReadWebhook() == null, "Explicit clear");
+    }
+    using (var cleared = OpenSettings())
+        Check(!cleared.Value.DiscordEnabled && cleared.Value.ReadWebhook() == null &&
+            !File.ReadAllText(cfg).Contains("ProtectedWebhook"), "Clear flushed on exit");
+    File.WriteAllText(cfg, """{"Enabled":true,"Language":"ja","ProtectedWebhook":"?","DiscordEnabled":true}""");
+    using (var malformed = OpenSettings())
+        Check(malformed.Value.ReadWebhook() == null && malformed.Value.DiscordLocked && !malformed.Value.DiscordEnabled,
+            "Invalid envelope");
+    CheckNoPlaintext();
+    Console.WriteLine($"{checks - initialChecks} Discord configuration checks passed.");
 }
 finally { sandbox.Delete(true); }
 

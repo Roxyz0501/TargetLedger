@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Core/Models.cs;../../Ui/Loc.cs;../../Discord/DiscordPayload.cs" />
+    <EmbeddedResource Include="../../Ui/Locales.json" LogicalName="TargetLedger.Ui.Locales.json" />
+  </ItemGroup>
+</Project>

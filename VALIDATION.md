@@ -1,3 +1,27 @@
+# Target Ledger 1.0.1.0
+
+2026-12-12 · Windows x64 · .NET SDK 10.0.401 · Dalamud API 15
+
+## Optional Discord delivery
+
+The locked Release rebuild succeeded with zero warnings or errors. Package entries and metadata passed verification. Both shared tab sources are unchanged. The runtime uses Windows [current-user DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) and the .NET HTTP client. No new packages or bundled dependencies. No real webhook, user configuration or live client was used.
+
+| Release test suite | Checks | Result |
+| --- | ---: | --- |
+| tests/Events with the installed game sheets | 2,295 | Includes 30 configuration checks covering opt-in, legacy read, DPAPI, unchanged saves, three backups, restoration with consent revoked, tamper and clear |
+| tests/Storage | 286 | 157 unique entries over three dates, four batches and 126,976 logical bytes. 100,000 repeated requests allocated zero managed bytes and produced no writes |
+| tests/UI | 3,508 | Native ImGui interactions, masked input, seven languages, sample, enable, replace, pause, resume, clear and draft disposal. History averaged 71.23 µs and 24 managed bytes per frame in the offline host |
+| tests/Payload | 1,717 | All end reasons, offsets, missing positions, Unicode and input sanitization, mention suppression, size bounds. Largest synthetic embed used 962 UTF-16 units |
+| tests/Delivery | 103 | Synthetic HTTP handler only. Opt-in boundaries, batching, browsing, inactive routes, queue saturation, disable/cancel, local commit failure, 429, ambiguous responses, redirects, resume and shutdown |
+
+Run each suite with `dotnet run -c Release --project tests/<suite>`. Supply the optional sheet directory to Events as documented below. The additional isolated launcher fixture ran 1,000,000 idle update/draw pairs in 21.2564 ms with 0 managed bytes, 0 object queries and 0 file creations. Measurements are single runs with synthetic workloads. They exclude live game performance, physical SSD writes, internet traffic and Discord rendering.
+
+The delivery budget is zero HTTP requests during startup, activity before a session ends, opt-out, history browsing and unchanged refresh. Only new rows authorized at capture and still authorized after local commit may enqueue. The delivery test observed one explicit sample (125 UTF-8 body bytes), then 12 concurrent endings in one database transaction and three simulated POSTs (5 + 5 + 2 entries, 4,707 body bytes in total). Ten thousand repeated view requests produced no additional POSTs. No network outbox or separate notification writes. HTTP headers, TLS and server replies are excluded from payload measurements.
+
+One worker waits 100 ms to group pending rows, with at most 128 in the queue and five per request. Only the normalized Discord HTTPS host is used, redirects are disabled, and [confirmation is requested](https://docs.discord.com/developers/resources/webhook#execute-webhook). Only a [rate-limit rejection](https://docs.discord.com/developers/topics/rate-limits) triggers automatic replay, at most three attempts per batch with server-directed delays. Waits above 30 seconds pause delivery. A permanent rejection or three consecutive failed batches suspend notifications. Uncertain outcomes are never replayed. Normal shutdown allows two seconds for pending sends before cancellation. The stalled mock finished shutdown in 2,001 ms with zero active requests. Network failures may omit notifications. Local recording remains independent.
+
+---
+
 # Target Ledger 1.0.0.0
 
 2026-12-12 · Windows x64 · .NET SDK 10.0.401 · Dalamud.NET.Sdk 15.0.0 · New standalone plugin

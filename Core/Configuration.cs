@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace TargetLedger;
 
@@ -7,12 +9,69 @@ internal sealed class Configuration
     private readonly object gate = new();
     private bool enabled = true;
     private string language = "en";
+    private bool discordEnabled, discordLocked;
+    private string? protectedWebhook;
+    private byte[]? fingerprint;
     public bool Enabled { get => Volatile.Read(ref enabled); set { lock (gate) Volatile.Write(ref enabled, value); } }
     public string Language { get { lock (gate) return language; } set { lock (gate) language = value; } }
-    internal Settings Snapshot() { lock (gate) return new(enabled, language); }
+    public bool DiscordEnabled
+    {
+        get { lock (gate) return discordEnabled && fingerprint != null; }
+        set { lock (gate) discordEnabled = value && fingerprint != null; }
+    }
+    public bool DiscordLocked { get { lock (gate) return discordLocked; } }
+    public bool HasWebhook { get { lock (gate) return fingerprint != null; } }
+
+    internal void RestoreDiscord(Settings saved, bool recovered)
+    {
+        lock (gate)
+        {
+            protectedWebhook = saved.ProtectedWebhook;
+            discordEnabled = !recovered && saved.DiscordEnabled && protectedWebhook != null;
+            fingerprint = null;
+        }
+    }
+
+    // Called at startup, never by the autosaver or renderer. Keep only an in-memory
+    // digest to recognize unchanged input without repeatedly decrypting the URL.
+    public string? ReadWebhook()
+    {
+        lock (gate)
+        {
+            if (protectedWebhook == null) return null;
+            var value = WebhookSecret.Reveal(protectedWebhook);
+            fingerprint = value == null ? null : WebhookSecret.Fingerprint(value);
+            discordLocked = value == null;
+            if (discordLocked) discordEnabled = false;
+            return value;
+        }
+    }
+
+    public bool SetWebhook(string? canonicalUrl)
+    {
+        lock (gate)
+        {
+            var next = canonicalUrl == null ? null : WebhookSecret.Fingerprint(canonicalUrl);
+            if (next != null && fingerprint != null && CryptographicOperations.FixedTimeEquals(next, fingerprint))
+                return true;
+            discordEnabled = false;
+            var encrypted = canonicalUrl == null ? null : WebhookSecret.Protect(canonicalUrl);
+            discordLocked = canonicalUrl != null && encrypted == null;
+            fingerprint = discordLocked ? null : next;
+            if (!discordLocked) protectedWebhook = encrypted;
+            return !discordLocked;
+        }
+    }
+
+    internal Settings Snapshot() { lock (gate) return new(enabled, language, discordEnabled, protectedWebhook); }
 }
 
-internal readonly record struct Settings(bool Enabled, string Language);
+internal readonly record struct Settings(bool Enabled, string Language,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DiscordEnabled = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProtectedWebhook = null)
+{
+    public override string ToString() => $"Settings ({Language}, Enabled={Enabled}, DiscordEnabled={DiscordEnabled})";
+}
 
 internal sealed class ConfigurationStore : IDisposable
 {
@@ -47,6 +106,7 @@ internal sealed class ConfigurationStore : IDisposable
         }
         Value.Language = initial?.Language ?? firstLanguage();
         Value.Enabled = initial?.Enabled ?? true;
+        if (initial is { } loaded) Value.RestoreDiscord(loaded, Recovered);
         if (Recovered) Flush();
     }
 
@@ -58,8 +118,11 @@ internal sealed class ConfigurationStore : IDisposable
             using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
             var root = doc.RootElement;
             if (!root.TryGetProperty("Enabled", out var flag) || !root.TryGetProperty("Language", out var code)) return null;
-            return code.GetString() is "ja" or "en" or "de" or "fr" or "ko" or "zh-Hans" or "zh-Hant"
-                ? new Settings(flag.GetBoolean(), code.GetString()!) : null;
+            if (code.GetString() is not ("ja" or "en" or "de" or "fr" or "ko" or "zh-Hans" or "zh-Hant")) return null;
+            bool discord = root.TryGetProperty(nameof(Settings.DiscordEnabled), out var optIn) && optIn.GetBoolean();
+            string? cipher = root.TryGetProperty(nameof(Settings.ProtectedWebhook), out var secret) ? secret.GetString() : null;
+            if (cipher != null && (cipher.Length > 8192 || !System.Buffers.Text.Base64.IsValid(cipher))) cipher = "";
+            return new Settings(flag.GetBoolean(), code.GetString()!, discord, cipher);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
         { return null; }

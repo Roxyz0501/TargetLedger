@@ -8,7 +8,7 @@ using Roxyz0501.Dalamud.CommonUi;
 
 namespace TargetLedger;
 
-internal sealed class LedgerWindow : IDisposable
+internal sealed partial class LedgerWindow : IDisposable
 {
     private static readonly Vector4 Teal = new(.40f, .88f, .78f, 1);
     private static readonly Vector4 Muted = new(.75f, .79f, .85f, 1);
@@ -33,13 +33,14 @@ internal sealed class LedgerWindow : IDisposable
     private LedgerRow?[] saved = [], current = [];
 
     public LedgerWindow(IDalamudPluginInterface pi, Configuration config, HistoryStore history,
-        Func<IReadOnlyList<ActiveTarget>> active, Func<bool> failed, Action retry)
+        Func<IReadOnlyList<ActiveTarget>> active, Func<bool> failed, Action retry, IDiscordControl discord)
     {
         this.config = config;
         this.history = history;
         this.active = active;
         this.failed = failed;
         this.retry = retry;
+        this.discord = discord;
         settingsPanel = DrawSettings;
         languagePanel = DrawLanguage;
         supportPanel = DrawSupport;
@@ -56,7 +57,11 @@ internal sealed class LedgerWindow : IDisposable
 
     public bool IsOpen => open;
     public void Open() => open = true;
-    public void Toggle() => open = !open;
+    public void Toggle()
+    {
+        open = !open;
+        if (!open) DiscardUrl();
+    }
     public void OpenSettings() => open = showSettings = true;
     public string Help => Loc.Get(config.Language, "Help");
     public string Error => Loc.Get(config.Language, "Error");
@@ -122,7 +127,11 @@ internal sealed class LedgerWindow : IDisposable
             }
             finally { ImGui.EndTabBar(); }
         }
-        finally { ImGui.End(); }
+        finally
+        {
+            ImGui.End();
+            if (!open) DiscardUrl();
+        }
     }
 
     private void DrawLanguage()
@@ -142,6 +151,7 @@ internal sealed class LedgerWindow : IDisposable
         ImGui.TextWrapped(T("Privacy"));
         ImGui.Spacing();
         ImGui.TextWrapped(T("Coverage"));
+        DrawDiscord();
     }
 
     private void DrawActive(IReadOnlyList<ActiveTarget> targets)
@@ -348,6 +358,7 @@ internal sealed class LedgerWindow : IDisposable
 
     public void Dispose()
     {
+        DiscardUrl();
         foreach (var font in fonts) font.Dispose();
     }
 }

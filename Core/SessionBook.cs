@@ -27,14 +27,14 @@ internal sealed class SessionBook(Action<TargetSession, long> publish)
     public IReadOnlyList<ActiveTarget> Active => rows;
     public bool Contains(Actor actor) => open.TryGetValue(actor.Slot, out var current) && current.Actor == actor;
 
-    public bool Begin(Actor actor, string owner, string player, Stamp at, Location start)
+    public bool Begin(Actor actor, string owner, string player, Stamp at, Location start, Guid? screenshotId = null)
     {
         if (open.TryGetValue(actor.Slot, out var old))
         {
             if (old.Actor == actor) return false;
             Finish(old.Actor, at, EndReason.Lost, start with { Other = null });
         }
-        ActiveTarget row = new(owner, player, at.Wall, start, at.Tick);
+        ActiveTarget row = new(owner, player, at.Wall, start, at.Tick, screenshotId);
         open.Add(actor.Slot, (actor, row));
         rows.Add(row);
         return true;
@@ -50,7 +50,7 @@ internal sealed class SessionBook(Action<TargetSession, long> publish)
         // coordinate as an end coordinate, or label a lost observation as a release.
         var to = location ?? row.From with { Self = null, Other = null };
         publish(new(Guid.NewGuid(), row.Owner, row.Player, row.Start, at.Wall,
-            Math.Max(0, at.Tick - row.StartTick), row.From, to, reason), row.StartTick);
+            Math.Max(0, at.Tick - row.StartTick), row.From, to, reason, row.ScreenshotId), row.StartTick);
     }
 
     public void CheckMissing(Func<Actor, bool> present, Func<Location?> lastLocation, Stamp at)

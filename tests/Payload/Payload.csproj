@@ -7,7 +7,7 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Core/Models.cs;../../Ui/Loc.cs;../../Discord/DiscordPayload.cs" />
+    <Compile Include="../../Core/Models.cs;../../Ui/Loc.cs;../../Discord/DiscordPayload.cs;../../Discord/DiscordFiles.cs" />
     <EmbeddedResource Include="../../Ui/Locales.json" LogicalName="TargetLedger.Ui.Locales.json" />
   </ItemGroup>
 </Project>

@@ -66,7 +66,8 @@ internal sealed class GameLocation(Func<uint, TerritoryType?> findTerritory, Fun
             catch (Exception ex) { Warn(ex); }
             if (label.Length == 0) label = $"#{area.Territory} / #{area.Map}";
         }
-        return new(area.Territory, map?.RowId ?? area.Map, label, ToMap(self, map), ToMap(other, map));
+        return new(area.Territory, map?.RowId ?? area.Map, label, ToMap(self, map), ToMap(other, map))
+            { SelfWorld = self, OtherWorld = other };
     }
 
     private void Warn(Exception ex)

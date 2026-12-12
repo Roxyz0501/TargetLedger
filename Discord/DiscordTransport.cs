@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace TargetLedger;
 
-internal readonly record struct Delivery(bool Success, bool Pause = false, int WaitMs = 0);
+internal readonly record struct Delivery(bool Success, bool Pause = false, int WaitMs = 0, bool TooLarge = false);
 
 internal sealed class DiscordTransport(HttpMessageHandler? handler = null) : IDisposable
 {
@@ -27,13 +27,27 @@ internal sealed class DiscordTransport(HttpMessageHandler? handler = null) : IDi
         return http;
     }
 
-    public async Task<Delivery> Post(Uri url, byte[] body, CancellationToken cancel)
+    public async Task<Delivery> Post(Uri url, byte[] body, CancellationToken cancel, DiscordFiles? files = null)
     {
+        cancel.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        timeout.CancelAfter(TimeSpan.FromSeconds(files == null ? 8 : 20));
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
-        request.Content = new ByteArrayContent(body);
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        var json = new ByteArrayContent(body);
+        json.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        if (files == null) request.Content = json;
+        else
+        {
+            var form = new MultipartFormDataContent();
+            request.Content = form;
+            form.Add(json, "payload_json");
+            for (int i = 0; i < files.Count; i++)
+            {
+                var content = new ByteArrayContent(files[i]);
+                content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+                form.Add(content, $"files[{i}]", DiscordFiles.Name(i));
+            }
+        }
         client ??= Create(handler);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
             .ConfigureAwait(false);
@@ -43,7 +57,8 @@ internal sealed class DiscordTransport(HttpMessageHandler? handler = null) : IDi
             return new(false, WaitMs: wait);
         }
         if (!response.IsSuccessStatusCode)
-            return new(false, Pause: (int)response.StatusCode is >= 300 and < 500);
+            return new(false, Pause: (int)response.StatusCode is >= 300 and < 500,
+                TooLarge: response.StatusCode == HttpStatusCode.RequestEntityTooLarge);
         // The confirmation can contain names, coordinates and the message itself.
         // Never deserialize it or put request/response contents into the plugin log.
         var reset = Header(response, "X-RateLimit-Remaining") == "0"

@@ -43,6 +43,26 @@ DiscordSender Start(FakeHttp handler)
     return sender;
 }
 
+// Synthetic SOI/EOI-framed buffers exercise only transport. The real capture
+// store verifies the exact in-memory digest before handing over any JPEG.
+byte[] Frame(byte marker) => [0xff, 0xd8, 0xff, 0xe0, marker, 0xff, 0xd9];
+TargetSession Shot(int number, Guid? id = null) => Row(number) with
+{
+    ScreenshotId = id ?? Guid.NewGuid(),
+    ScreenshotDigest = Task.FromResult<byte[]?>([1])
+};
+void StartNotice(DiscordSender sender, TargetSession row, long? tick = null) =>
+    sender.OnStarted(new(row.Owner, row.Player, row.Start, row.From, tick ?? Environment.TickCount64 + 100, row.ScreenshotId),
+        row.ScreenshotDigest);
+DiscordSender Pictures(Configuration options, FakeHttp server, Func<TargetSession, CancellationToken, Task<byte[]?>> read)
+{
+    options.ScreenshotsEnabled = true;
+    var sender = new DiscordSender(options, server, read);
+    Check(sender.SetUrl(url), "configure screenshot test");
+    sender.Enabled = true;
+    return sender;
+}
+
 var root = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
 try
 {
@@ -198,23 +218,227 @@ try
         Wait(() => !history.Loading, "read after callback failure");
         Check(history.Revision == 2 && history.Page?.Rows.Length == 2 && delivered == 1, "delivery cannot break local storage");
     }
+    int prior = checks;
+    var mixed = new FakeHttp();
+    var shared = Guid.NewGuid();
+    var unique = Guid.NewGuid();
+    var visits = new ConcurrentQueue<Guid>();
+    using (var sender = Pictures(new(), mixed, (row, _) =>
+    {
+        visits.Enqueue(row.ScreenshotId!.Value);
+        return Task.FromResult<byte[]?>(row.ScreenshotId == shared ? Frame(1) : row.ScreenshotId == unique ? Frame(2) : null);
+    }))
+    {
+        sender.Test();
+        Wait(() => sender.Status == DiscordStatus.TestSent, "test with capture enabled");
+        Check(mixed.Calls.Single().Files.Length == 0 && visits.IsEmpty, "test must not read or attach screenshots");
+        using var history = new HistoryStore(Path.Combine(root.FullName, "photos"), sender.OnCommitted, sender.Pause);
+        TargetSession[] rows = [Shot(1, shared), Shot(2), Shot(3, shared), Shot(4, unique), Row(5) with { ScreenshotId = shared }];
+        foreach (var row in rows) StartNotice(sender, row);
+        Wait(() => mixed.Calls.Count == 2 && sender.Status == DiscordStatus.Sent, "multipart before completion");
+        Check(history.Revision == 0, "starting does not write history");
+        var request = mixed.Calls.Last();
+        Check(request.Json.Contains(Loc.Get("en", "NotifyStart")) && !request.Json.Contains("00:00:05.000") &&
+            !request.Json.Contains(Loc.Get("en", "NotifyEnd")), "no fabricated end or duration at start");
+        Check(visits.SequenceEqual(new[] { shared, rows[1].ScreenshotId!.Value, unique }), "single read per distinct current capture");
+        Check(request.Files.Length == 2 && request.Files[0].SequenceEqual(Frame(1)) &&
+            request.Files[1].SequenceEqual(Frame(2)), "deduplicated files");
+        using var document = JsonDocument.Parse(request.Json);
+        var attachments = document.RootElement.GetProperty("attachments");
+        var embeds = document.RootElement.GetProperty("embeds");
+        Check(attachments.GetArrayLength() == 2 && embeds.GetArrayLength() == 5, "mixed message");
+        for (int i = 0; i < 2; i++)
+            Check(attachments[i].GetProperty("id").GetInt32() == i &&
+                attachments[i].GetProperty("filename").GetString() == $"start-{i + 1}.jpg", "attachment metadata");
+        string? Image(int i) => embeds[i].TryGetProperty("image", out var img) ? img.GetProperty("url").GetString() : null;
+        Check(Image(0) == "attachment://start-1.jpg" && Image(2) == Image(0) && Image(3) == "attachment://start-2.jpg" &&
+            Image(1) == null && Image(4) == null, "mapping cannot attach to missing or old rows");
+        Check(!request.Json.Contains(fake) && !request.Json.Contains(root.FullName) &&
+            rows.All(row => !request.Json.Contains(row.Id.ToString()) && !request.Json.Contains(row.ScreenshotId!.Value.ToString()) &&
+                !request.Json.Contains(row.ScreenshotId!.Value.ToString("N"))), "no credentials or local identifiers");
+        Check(document.RootElement.GetProperty("allowed_mentions").GetProperty("parse").GetArrayLength() == 0, "no mentions");
+        foreach (var row in rows) Check(history.TryAdd(row, Permit(sender)), "queue live sessions");
+        history.Flush();
+        Wait(() => mixed.Calls.Count == 3 && sender.Status == DiscordStatus.Sent, "end notice after commit");
+        var ended = mixed.Calls.Last();
+        Check(ended.Files.Length == 0 && !ended.Json.Contains("attachment") && ended.Json.Contains("00:00:05.000") &&
+            ended.Json.Contains(Loc.Get("en", "NotifyEnd")) && ended.Json.Contains(Loc.Get("en", "Released")), "completed notice is text only");
+        history.Request(null, "", 0);
+        Wait(() => !history.Loading, "read linked history");
+        Check(history.Page!.Rows.All(row => row.ScreenshotDigest == null) && visits.Count == 3 && mixed.Calls.Count == 3,
+            "live permission never restored or re-sent");
+        Console.WriteLine($"5 sessions, 2 synthetic images, {visits.Count} unique reads, mock start {request.Bytes} B and end {ended.Bytes} B.");
+    }
+
+    var chronological = new FakeHttp();
+    using (var sender = Start(chronological))
+    {
+        using var history = new HistoryStore(Path.Combine(root.FullName, "instant"), sender.OnCommitted, sender.Pause);
+        var book = new SessionBook((row, tick) => history.TryAdd(row, sender.RouteFor(tick)));
+        var exact = new Stamp(now, Environment.TickCount64 + 20);
+        var target = new Actor(1, 2);
+        for (int i = 0; i < 2; ++i)
+        {
+            book.Begin(target, "Me@Home", $"Agent {i}@Away", exact, spot);
+            sender.OnStarted(book.Active.Single(), null);
+            book.Finish(target, exact, EndReason.Released, spot);
+            history.Flush();
+        }
+        Wait(() => chronological.Calls.Count == 4 && sender.Status == DiscordStatus.Sent, "FIFO same-tick edges");
+        int n = 0;
+        foreach (var call in chronological.Calls)
+        {
+            bool beginning = n % 2 == 0;
+            Check(call.Json.Contains(Loc.Get("ja", beginning ? "NotifyStart" : "NotifyEnd")) &&
+                call.Json.Contains($"Agent {n / 2}") && call.Json.Contains("00:00:00.000") != beginning,
+                "start precedes zero-duration end");
+            n++;
+        }
+    }
+
+    var opt = new Configuration();
+    var gated = new FakeHttp();
+    int reads = 0;
+    Task<byte[]?> Fresh(TargetSession _, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref reads);
+        return Task.FromResult<byte[]?>(Frame(8));
+    }
+    using (var sender = Pictures(opt, gated, Fresh))
+    {
+        StartNotice(sender, Shot(0), 0);
+        StartNotice(sender, Shot(1));
+        opt.ScreenshotsEnabled = false;
+        StartNotice(sender, Shot(2));
+        opt.ScreenshotsEnabled = true;
+        Wait(() => gated.Calls.Count == 1 && sender.Status == DiscordStatus.Sent, "opt-out before delivery");
+        Check(reads == 0 && gated.Calls.Single().Files.Length == 0 && !gated.Calls.Single().Json.Contains("Visitor 0"),
+            "stale capture cannot be revived");
+        StartNotice(sender, Shot(3));
+        opt.ScreenshotsEnabled = false;
+        opt.ScreenshotsEnabled = true;
+        Wait(() => gated.Calls.Count == 2 && sender.Status == DiscordStatus.Sent, "queued image consent revoked");
+        Check(reads == 0 && gated.Calls.Last().Files.Length == 0, "queued old image skipped");
+        StartNotice(sender, Shot(4));
+        sender.Enabled = false;
+        sender.Enabled = true;
+        StartNotice(sender, Shot(5));
+        sender.SetUrl(alternate);
+        sender.Enabled = true;
+        StartNotice(sender, Shot(6));
+        Wait(() => gated.Calls.Count == 3 && sender.Status == DiscordStatus.Sent, "replacement sends only fresh image");
+        Check(reads == 1 && gated.Calls.Last().Files.Length == 1 && gated.Calls.Last().Json.Contains("Visitor 6") &&
+            !gated.Calls.Last().Json.Contains("Visitor 5"), "replacement cannot forward old captures");
+    }
+
+    var midRead = new FakeHttp();
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using (var sender = Pictures(opt, midRead, async (_, token) =>
+    {
+        entered.SetResult();
+        await Task.Delay(Timeout.Infinite, token);
+        return Frame(3);
+    }))
+    {
+        StartNotice(sender, Shot(1));
+        Wait(() => entered.Task.IsCompleted, "image read entered");
+        opt.ScreenshotsEnabled = false;
+        opt.ScreenshotsEnabled = true;
+        Wait(() => sender.Status == DiscordStatus.Sent, "cancel read, retain text");
+        Check(midRead.Calls.Single().Files.Length == 0, "no revoked image");
+    }
+    var missing = new FakeHttp();
+    int attempt = 0;
+    using (var sender = Pictures(opt, missing, (_, _) => ++attempt switch
+    {
+        1 => throw new IOException("simulated read failure"),
+        2 => Task.FromResult<byte[]?>(null),
+        3 => Task.FromResult<byte[]?>([1, 2, 3]),
+        4 => Task.FromResult<byte[]?>(new byte[8 * 1024 * 1024 + 1]),
+        _ => throw new OperationCanceledException()
+    }))
+    {
+        for (int i = 0; i < 5; i++) StartNotice(sender, Shot(i));
+        Wait(() => sender.Status == DiscordStatus.Sent, "fallback for invalid and oversized captures");
+        Check(attempt == 5 && missing.Calls.Single().Files.Length == 0 && !missing.Calls.Single().Json.Contains("attachment"),
+            "generic text fallback");
+    }
+    foreach (var rejection in new[] { HttpStatusCode.RequestEntityTooLarge, HttpStatusCode.TooManyRequests, HttpStatusCode.BadGateway })
+    {
+        int baseline = reads;
+        var response = new FakeHttp((n, _) => Task.FromResult(n == 1 ?
+            new HttpResponseMessage(rejection) { Content = new StringContent("""{"retry_after":0.25}""") } : new HttpResponseMessage(HttpStatusCode.OK)));
+        using var sender = Pictures(opt, response, Fresh);
+        StartNotice(sender, Shot(1));
+        Wait(() => sender.Status is DiscordStatus.Sent or DiscordStatus.Failed, "response after upload");
+        var calls = response.Calls.ToArray();
+        Check(reads == baseline + 1 && calls[0].Files.Length == 1, "read once per batch");
+        if (rejection == HttpStatusCode.BadGateway) Check(calls.Length == 1, "ambiguous upload not replayed");
+        else if (rejection == HttpStatusCode.RequestEntityTooLarge)
+            Check(calls.Length == 2 && calls[1].Files.Length == 0 && !calls[1].Json.Contains("attachment"), "413 retry text only");
+        else Check(calls.Length == 2 && calls[1].Json == calls[0].Json &&
+            calls[1].Files.Single().SequenceEqual(calls[0].Files.Single()), "429 retry same image");
+    }
+    var delayed = new FakeHttp((n, _) => Task.FromResult(n == 1 ?
+        new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("""{"retry_after":0.5}""") } :
+        new HttpResponseMessage(HttpStatusCode.OK)));
+    using (var sender = Pictures(opt, delayed, Fresh))
+    {
+        StartNotice(sender, Shot(1));
+        Wait(() => sender.Status == DiscordStatus.RateLimited, "image rate limit wait");
+        opt.ScreenshotsEnabled = false;
+        opt.ScreenshotsEnabled = true;
+        Wait(() => sender.Status == DiscordStatus.Sent, "retry after capture opt-out");
+        Check(delayed.Calls.Count == 2 && delayed.Calls.First().Files.Length == 1 && delayed.Calls.Last().Files.Length == 0,
+            "429 retry respects revoked consent");
+    }
+    var posting = new FakeHttp(async (_, token) => { await Task.Delay(Timeout.Infinite, token); return new(HttpStatusCode.OK); });
+    using (var sender = Pictures(opt, posting, Fresh))
+    {
+        StartNotice(sender, Shot(1));
+        Wait(() => posting.Calls.Count == 1, "upload started");
+        opt.ScreenshotsEnabled = false;
+        Wait(() => posting.Active == 0 && sender.Status == DiscordStatus.Failed, "in-flight upload cancelled");
+        Check(posting.Calls.Count == 1, "no ambiguous retry after opt-out");
+    }
+    Console.WriteLine($"{checks - prior} screenshot delivery checks passed.");
     Console.WriteLine($"{checks} offline delivery checks passed.");
 }
 finally { root.Delete(true); }
 
 internal sealed class FakeHttp(Func<int,CancellationToken,Task<HttpResponseMessage>>? respond = null) : HttpMessageHandler
 {
-    public readonly ConcurrentQueue<(long Tick, string Url, string Json)> Calls = new();
+    public readonly ConcurrentQueue<(long Tick, string Url, string Json, byte[][] Files, long Bytes)> Calls = new();
     public int Active, Peak;
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
-        if (request.Method != HttpMethod.Post || request.Content?.Headers.ContentType?.MediaType != "application/json" ||
+        if (request.Method != HttpMethod.Post || request.Content == null ||
             request.RequestUri?.Host != "discord.com") throw new InvalidOperationException("unexpected request");
         Peak = Math.Max(Peak, Interlocked.Increment(ref Active));
         try
         {
-            var bytes = await request.Content.ReadAsByteArrayAsync(token);
-            Calls.Enqueue((Environment.TickCount64, request.RequestUri.AbsoluteUri, Encoding.UTF8.GetString(bytes)));
+            var json = request.Content;
+            var files = new List<byte[]>();
+            if (request.Content is MultipartFormDataContent parts)
+            {
+                json = parts.First();
+                if (parts.Headers.ContentType?.MediaType != "multipart/form-data" ||
+                    json.Headers.ContentDisposition?.Name?.Trim('"') != "payload_json") throw new InvalidDataException();
+                foreach (var file in parts.Skip(1))
+                {
+                    var disposition = file.Headers.ContentDisposition;
+                    if (disposition?.Name?.Trim('"') != $"files[{files.Count}]" ||
+                        disposition.FileName?.Trim('"') != $"start-{files.Count + 1}.jpg" ||
+                        file.Headers.ContentType?.MediaType != "image/jpeg") throw new InvalidDataException();
+                    files.Add(await file.ReadAsByteArrayAsync(token));
+                }
+                if (files.Count == 0) throw new InvalidDataException();
+            }
+            if (json.Headers.ContentType?.MediaType != "application/json") throw new InvalidDataException();
+            var bytes = await json.ReadAsByteArrayAsync(token);
+            Calls.Enqueue((Environment.TickCount64, request.RequestUri.AbsoluteUri, Encoding.UTF8.GetString(bytes),
+                files.ToArray(), request.Content.Headers.ContentLength ?? 0));
             return respond == null ? new HttpResponseMessage(HttpStatusCode.OK) : await respond(Calls.Count, token);
         }
         finally { Interlocked.Decrement(ref Active); }

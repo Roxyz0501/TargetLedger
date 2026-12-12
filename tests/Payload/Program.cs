@@ -26,6 +26,23 @@ JsonElement Parse(byte[] bytes)
 string[] Read(TargetSession[] batch, string language)
 {
     byte[] data = DiscordPayload.Build(batch, language);
+    var linked = batch.Select(row => row with { ScreenshotId = Guid.NewGuid() }).ToArray();
+    Check(data.SequenceEqual(DiscordPayload.Build(linked, language)), "End payload cannot include screenshot links");
+    var starts = DiscordPayload.Start(batch, language);
+    Check(starts.SequenceEqual(DiscordPayload.Start(linked, language)), "ID alone cannot attach an image");
+    var opening = Parse(starts);
+    Check(!opening.TryGetProperty("attachments", out _) && !opening.TryGetProperty("content", out _), "Plain start privacy");
+    var first = opening.GetProperty("embeds");
+    Check(first.GetArrayLength() == batch.Length, "Start batch size");
+    foreach (var embed in first.EnumerateArray())
+    {
+        string title = embed.GetProperty("title").GetString()!;
+        string details = embed.GetProperty("description").GetString()!;
+        Check(title.StartsWith(Loc.Get(language, "NotifyStart")) && title.Length <= 256 && !title.Contains('\n'), "Start title");
+        Check(details.Count(c => c == '\n') == 2 && title.Length + details.Length <= 1150 &&
+            !details.Contains("終了マップ") && !details.Contains("00:00:05.099") && !details.Contains("2026-12-13") &&
+            !details.Contains("765432") && !embed.TryGetProperty("image", out _), "Only start data");
+    }
     var json = Parse(data);
     Check(!json.TryGetProperty("content", out _), "unnecessary message");
     var embeds = json.GetProperty("embeds");
@@ -36,7 +53,7 @@ string[] Read(TargetSession[] batch, string language)
     {
         var title = embed.GetProperty("title").GetString()!;
         var body = embed.GetProperty("description").GetString()!;
-        Check(title.Length is > 0 and <= 256 && !title.Contains('\n'), "title");
+        Check(title.Length is > 0 and <= 256 && !title.Contains('\n') && title.StartsWith(Loc.Get(language, "NotifyEnd")), "title");
         Check(body.Length is > 0 and <= 4096 && body.Count(c => c == '\n') == 6, "description");
         int length = title.Length + body.Length;
         Check(length <= 1150, $"single embed {length}");
@@ -63,6 +80,13 @@ foreach (var code in Loc.Codes)
     Check(test.Length is > 0 and <= 2000 && test.Contains("Target Ledger") &&
         !test.Contains("WorldA") && !test.Contains("WorldB") && !test.Contains("2026"), "test privacy");
     Check(localized.Add(test), "unique language");
+    var first = Parse(DiscordPayload.Start([sample], code)).GetProperty("embeds")[0];
+    string begin = first.GetProperty("title").GetString() + "\n" + first.GetProperty("description").GetString();
+    foreach (var value in new[] { "Test Observer", "Test Player", "WorldA", "WorldB", "開始マップ",
+        "2026-12-12 23:59:58.123 UTC+09:00", "X 20.1  Y 22.2", "X 1.3  Y 4.4",
+        Loc.Get(code, "NotifyStart"), Loc.Get(code, "Other"), Loc.Get(code, "Self") })
+        Check(begin.Contains(value), $"missing start {code} {value}");
+    Check(!begin.Contains(Loc.Get(code, "NotifyEnd")) && !begin.Contains(Loc.Get(code, "Elapsed")), "No fictitious end");
     var text = Read([sample], code).Single();
     foreach (var value in new[] { "Test Observer", "Test Player", "WorldA", "WorldB", "開始マップ", "終了マップ",
         "2026-12-12 23:59:58.123 UTC+09:00", "2026-12-13 00:00:03.222 UTC+09:00", "00:00:05.099",
@@ -96,6 +120,7 @@ foreach (var code in Loc.Codes)
 }
 
 Check(DiscordPayload.Build([sample], "xx").SequenceEqual(DiscordPayload.Build([sample], "en")), "fallback");
+Check(DiscordPayload.Start([sample], "xx").SequenceEqual(DiscordPayload.Start([sample], "en")), "start fallback");
 Check(DiscordPayload.Test("xx").SequenceEqual(DiscordPayload.Test("en")), "test fallback");
 Check(Encoding.UTF8.GetString(DiscordPayload.Build([sample], "ja")).Contains("開始マップ"), "raw UTF-8");
 for (int n = 0; n <= 6; n++)

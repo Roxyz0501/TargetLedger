@@ -17,20 +17,34 @@
 | --- | --- |
 | ターゲット中 | 相手と自分の名前・ホームワールド、開始日時、経過時間、開始時のマップと双方のX・Y座標を確認できます。複数人は別々に表示します。 |
 | 履歴 | 1回のターゲットを1行にまとめ、終了日時、継続時間、終了地点、終了理由も表示します。開始日で絞り込むか、名前・ワールド・マップの一部を入力してEnterまたは「検索」を押します。「更新」で保存先を再確認できます。 |
-| 設定 | 記録を停止・再開できます。停止時は進行中の記録を「記録停止」で閉じます。 |
+| 設定 | 記録・チャット通知・撮影・Discord通知を切り替えます。記録を停止すると進行中の記録を「記録停止」で閉じます。 |
 | 言語設定 | 日本語、English、Deutsch、Français、한국어、简体中文、繁體中文に切り替えられます。 |
 
 時刻は記録したPCの現地時刻です。日時にカーソルを合わせるとUTCとの時差、マップ名に合わせるとエリアIDとマップIDが分かります。継続時間は端末の時刻調整とは独立して計測します。
 
 ## チャット通知と地図フラッグ
 
-他のプレイヤーが自分をターゲットした瞬間に、自分のチャット欄へ1回表示します。初期状態はオンです。
+ターゲットの開始と終了を自分のチャット欄に1回ずつ表示します。終了通知には継続時間（時・分・秒・ミリ秒）と終了理由が入ります。初期状態はオンです。
 
 > [Target Ledger] Sample Player@World があなたをターゲットしました。  リムサ・ロミンサ  相手 X 10.1 Y 12.3  自分 X 11.2 Y 12.8
+>
+> [Target Ledger] Sample Player@World からのターゲット終了　継続時間 00:01:23.456（解除）  リムサ・ロミンサ  相手 X 10.4 Y 12.2  自分 X 11.2 Y 12.8
 
-**「相手」の座標をクリック**すると、ターゲットされた時点で相手がいた場所に地図フラッグを置けます。「自分」の座標も個別にクリックできます。位置が取得できなかった側のリンクは表示しません。自動で地図を開いたり、フラッグを移動したりすることはありません。
+**「相手」「自分」の座標をクリック**すると、開始通知なら開始地点、終了通知なら終了地点に地図フラッグを置けます。位置が取得できなかった側のリンクは表示しません。自動で地図を開いたり、フラッグを移動したりすることはありません。
 
-継続中や終了時にはチャット通知を出しません。解除後に再度ターゲットされると、改めて通知します。チャット表示だけを止めるには `/targetledger` →「設定」で「ターゲットされたときにチャット欄で通知する」をオフにしてください。履歴とDiscord通知の設定は変わりません。
+継続中に通知を繰り返すことはありません。チャット表示だけを止めるには `/targetledger` →「設定」で「ターゲットの開始・終了をチャット欄で通知する」をオフにしてください。
+
+## スクリーンショット（任意）
+
+1. `/targetledger` →「設定」で「ターゲットされたときにスクリーンショットを保存する」をオンにします。初期状態ではオフです。
+2. 新たにターゲットされると、検出直後のゲーム画面を1枚保存します。「ターゲット中」または「履歴」で相手の名前の下にある「画像を見る」を押すと、プラグイン内で拡大・縮小して確認できます。プレビューの端をドラッグして大きさを調整できます。
+3. 「保存先を開く」でプラグイン専用の保存先を開けます。画像は設定フォルダーの `screenshots/yyyy-MM-dd/` 以下に開始日ごとに保存します。FFXIV標準のスクリーンショットフォルダーは使いません。
+
+**撮影とDiscord通知が両方オンの場合、開始通知に画像を自動添付します。チャットやキャラクター名など、画面に写る情報も共有されます。** PC内だけで画像を確認したい場合はDiscord通知をオフにしてください。
+
+JPEGの長辺は最大2560ピクセルです。同時に複数人にターゲットされた場合、同じフレームの画像を各記録から開けます。撮影をオフにしても保存済みの画像は残ります。自動削除はしないため、必要に応じて保存先で整理してください。削除後も履歴の文字情報は残ります。
+
+処理が集中したときやエリア移動・終了時には撮影できない場合があります。画像がない場合も観測の記録は続きます。保存が3回連続で失敗した場合は、保存先の空き容量などを確認し、設定から撮影を再開してください。
 
 ## Discordへの通知（任意）
 
@@ -39,11 +53,13 @@
 1. Discordで通知先のチャンネル用にWebhookを作成し、URLをコピーします。
 2. `/targetledger` →「設定」→「Discord」でURLを貼り付け、「URL を設定」を押します。
 3. 「サンプルでテスト送信」を押して宛先を確認します。テストでは接続確認のメッセージだけを送ります。
-4. 「新しい記録を Discord に送る」をオンにします。同じ設定フォルダーを使う全キャラクターに適用されます。
+4. 「ターゲットの開始・終了を Discord に通知する」をオンにします。同じ設定フォルダーを使う全キャラクターに適用されます。
 
-オンにした後に開始した観測が終了し、PC内への保存が成功すると送信します。短時間に重なった場合は最大5件を1通にまとめます。以前の履歴は送りません。オフにするかURLを変更・削除すると送信待ちの分は取り消されます。送信済みのメッセージはDiscordに残ります。URLを変更した場合は、もう一度オンにしてください。
+有効にしてから始まる観測が対象です。開始時には名前・ワールド・開始日時・地点を送ります。撮影も有効なら画像を添付します。画像の取得失敗や容量超過時は本文だけ送ります。終了時には履歴の保存後に継続時間・終了理由・開始と終了の日時と地点を送り、画像は再添付しません。
 
-URLは伏せ字で入力し、Windowsのユーザー単位で暗号化して設定に保存します。変更前の暗号化済み設定がバックアップに最大3世代残ります。バックアップからの自動復元時には通知がオフになります。URLを無効にするにはDiscord側でWebhookを削除してください。
+短時間に重なった場合は開始・終了別に最大5件を1通にまとめます。以前の履歴や画像は送りません。Discord通知をオフにするかURLを変更・削除すると送信待ちの分は取り消されます。送信済みのメッセージや画像はDiscordに残ります。URLを変更した場合は、もう一度オンにしてください。
+
+URLは伏せ字で入力し、Windowsのユーザー単位で暗号化して設定に保存します。変更前の暗号化済み設定がバックアップに最大3世代残ります。バックアップからの自動復元時にはDiscord通知と撮影がオフになります。URLを無効にするにはDiscord側でWebhookを削除してください。
 
 通信障害・送信待ちの上限・終了処理で通知が届かないことがあります。結果不明の投稿は自動で再送しません。送信が一時停止したら、Webhookと接続を確認し、設定から再開してください。PC内の履歴は引き続き記録されます。
 
@@ -62,9 +78,13 @@ Open **/targetledger** to review players who targeted you. Install **Target Ledg
 
 Only hard target changes seen by this client can be recorded. Existing targets at startup and changes outside client visibility can be missed. Lost sight and zoning mark the end of observation. Unknown positions show a dash. Both positions use your current map. Local unencrypted history is shared by characters using the same configuration folder and retained until removed. Movement between endpoints is never recorded.
 
-**Discord notifications are optional and off by default.** Paste a Discord webhook URL under **Settings → Discord**, apply it and send a sample message to confirm the destination. The test contains no character data. Enable **Send new entries to Discord** to post both names and home worlds, times, duration, end reason, maps and coordinates for new observations after local storage succeeds. Anyone with channel access may see those details. This setting applies to all characters using the same configuration folder. Previous history is never uploaded. The URL is protected with Windows user-scoped encryption, including in up to three backup generations. Changing the URL requires enabling notifications again. Revoke a URL in Discord to invalidate it. Delivery is best effort. A connection failure can leave a local entry without a Discord post.
+**Local chat notices are on by default.** Each observation produces a start and end notice. The latter includes elapsed time and the end reason. Click the coordinates marked **Player** or **You** to flag that position at the time of the notice. Missing positions are omitted. Disable chat notices under Settings independently of recording and Discord.
 
-**Local chat notices are on by default.** When another player targets you, click the coordinates marked **Player** or **You** to place a flag on the map at that starting position. Missing positions are omitted. Only the start is announced, once per player per observation. This message is local. Disable it in Settings independently of recording and Discord.
+**Screenshots are off by default.** Enable **Save a screenshot when someone targets you** in Settings. Click **View image** under a player's name in either list and resize the preview window to inspect the start frame. JPEGs are stored in the plugin configuration directory under `screenshots/yyyy-MM-dd/`, up to 2560 pixels on the long edge. Simultaneous observations can share a frame. Files remain until removed. A missing or skipped image does not prevent text logging.
+
+**Discord notifications are off by default.** Paste a webhook URL under **Settings → Discord**, apply it and send a sample message. The test contains no character data or images. Enable **Send targeting start and end notices to Discord** to post both names and home worlds, times, maps and coordinates at the start of new observations. After local history is saved, the end notice includes duration and reason.
+
+**Enabling both settings automatically shares the start screenshot, including visible in-game chat, with the Discord channel.** The image is attached only to the start notice. Previous history and images are never uploaded. Settings apply to all characters using this configuration folder. The URL uses Windows user-scoped encryption, including in up to three backup generations. Restoring a backup turns off screenshots and Discord. Changing the URL requires enabling notifications again. Revoke a URL in Discord to invalidate it. Delivery is best effort.
 
 **Language settings** offers Japanese, English, German, French, Korean, Simplified Chinese and Traditional Chinese. First launch checks the game, then Dalamud, then English. Saved choices persist. Map names retain the game language used at capture.
 

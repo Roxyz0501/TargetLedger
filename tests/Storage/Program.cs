@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using TargetLedger;
 
 var workspace = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N")));
@@ -166,6 +167,84 @@ try
         restart.Refresh();
         Assert(Load(restart).Rows.Length == 5, "Interrupted first write obscured other days");
     }
+    int baselineChecks = checks;
+    var settingsPath = Path.Combine(workspace.FullName, "settings.json");
+    ConfigurationStore OpenSettings() => new(settingsPath, () => "ja", ex => throw ex);
+    using (var fresh = OpenSettings())
+        Assert(!fresh.Value.ScreenshotsEnabled, "Screenshots enabled by default");
+    File.WriteAllText(settingsPath, """{"Enabled":true,"Language":"de","ChatEnabled":false}""");
+    using (var legacy = OpenSettings())
+    {
+        var cfg = legacy.Value;
+        long deadline = Environment.TickCount64 + 60_001;
+        legacy.Tick(deadline);
+        Assert(cfg.Language == "de" && !cfg.ChatEnabled && !cfg.ScreenshotsEnabled && legacy.Writes == 0,
+            "Legacy configuration opt-in or migration churn");
+        cfg.ScreenshotsEnabled = true;
+        cfg.ScreenshotsEnabled = false;
+        legacy.Tick(deadline += 60_000);
+        Assert(legacy.Writes == 0, "Reverted screenshot setting should not save");
+        cfg.ScreenshotsEnabled = true;
+        legacy.Tick(deadline + 59_999);
+        Assert(legacy.Writes == 0, "Early save");
+        legacy.Tick(deadline += 60_000);
+        legacy.Tick(deadline + 60_000);
+        Assert(legacy.Writes == 1 && !cfg.DiscordEnabled && !cfg.ChatEnabled, "Screenshot setting not independent");
+        cfg.Language = "fr"; // Retain a backup with capture explicitly enabled.
+    }
+    using (var reopened = OpenSettings())
+        Assert(reopened.Value.ScreenshotsEnabled && reopened.Value.Language == "fr", "Screenshot opt-in not persisted");
+    File.WriteAllText(settingsPath, "!");
+    using (var recovered = OpenSettings())
+        Assert(recovered.Recovered && !recovered.Reset && recovered.Value.Language == "de" &&
+            !recovered.Value.ScreenshotsEnabled && recovered.Writes == 1, "Backup must not re-enable capture");
+    using (var reopened = OpenSettings())
+        Assert(!reopened.Value.ScreenshotsEnabled && !reopened.Recovered, "Recovery opt-out was not persisted");
+
+    var reference = Session(0);
+    var oldJson = JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        reference.Id, reference.Owner, reference.Player, reference.Start, reference.End,
+        reference.DurationMs, reference.From, reference.To, reference.Reason
+    });
+    var old = JsonSerializer.Deserialize<TargetSession>(oldJson)!;
+    Assert(old == reference && old.ScreenshotId == null, "Pre-link session unreadable");
+    Assert(JsonSerializer.SerializeToUtf8Bytes(old).SequenceEqual(oldJson), "Unlinked session grew");
+    var group = Guid.NewGuid();
+    var individual = Guid.NewGuid();
+    var rows = new List<TargetSession>();
+    var book = new SessionBook(rows.Add);
+    var actor = new Actor(1, 1);
+    var other = new Actor(2, 2);
+    var replacement = new Actor(1, 3);
+    var at = new Stamp(now, 0);
+    var after = new Stamp(now.AddSeconds(2), 2000);
+    Assert(book.Begin(actor, "Self", "First", at, start, group) &&
+        book.Begin(other, "Self", "Second", at, start, group), "Simultaneous linked starts");
+    Assert(!book.Begin(actor, "Self", "Duplicate", at, start, individual) &&
+        book.Active.All(row => row.ScreenshotId == group), "Duplicate rewrote screenshot link");
+    book.Finish(other, after, EndReason.Released, end);
+    book.Begin(replacement, "Self", "Third", after, start, individual);
+    Assert(rows.Count == 2 && rows.All(row => row.ScreenshotId == group) &&
+        rows[1].Reason == EndReason.Lost && book.Active.Single().ScreenshotId == individual, "Slot replacement link");
+    book.Begin(other, "Self", "Unlinked", after, start);
+    var unlinked = book.Active.Single(row => row.Player == "Unlinked");
+    Assert(unlinked.ScreenshotId == null && !JsonSerializer.Serialize(unlinked).Contains("ScreenshotId"),
+        "Unlinked active target grew");
+    book.Close(EndReason.Zone, after);
+    Assert(rows.Single(row => row.Player == "Third").ScreenshotId == individual &&
+        rows.Single(row => row.Player == "Unlinked").ScreenshotId == null, "Shutdown links crossed actors");
+    var mixedHistory = Path.Combine(workspace.FullName, "mixed");
+    using (var save = new HistoryStore(mixedHistory))
+    {
+        Assert(save.TryAdd(old) && rows.All(row => save.TryAdd(row)), "Mixed history enqueue");
+        save.Flush();
+        Assert(!save.Failed && save.Revision == 1, "Mixed sessions split a batch");
+    }
+    using (var reopened = new HistoryStore(mixedHistory))
+        Assert(Load(reopened).Rows.SequenceEqual(rows.AsEnumerable().Reverse().Append(old)), "Stored links changed after restart");
+    int growth = JsonSerializer.SerializeToUtf8Bytes(reference with { ScreenshotId = group }).Length - oldJson.Length;
+    Console.WriteLine($"{checks - baselineChecks} screenshot storage checks, unlinked +0 B, linked +{growth} B per JSON session.");
     Console.WriteLine($"{checks} storage checks passed.");
 }
 finally { workspace.Delete(recursive: true); }

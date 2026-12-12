@@ -21,6 +21,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ConfigurationStore settings;
     private readonly HistoryStore history;
     private readonly DiscordSender discord;
+    private readonly ScreenshotStore screenshots;
     private readonly SessionBook book;
     private readonly LedgerWindow window;
     private readonly GameLocation location;
@@ -37,7 +38,8 @@ public sealed class Plugin : IDalamudPlugin
 
     public Plugin(IDalamudPluginInterface pi, IClientState client, IObjectTable objects,
         IFramework framework, IGameLifecycle lifecycle, IGameInteropProvider interop,
-        IDataManager data, ICommandManager commands, IChatGui chat, IPluginLog log)
+        IDataManager data, ICommandManager commands, IChatGui chat, IPluginLog log,
+        ITextureProvider textures, ITextureReadbackProvider readback)
     {
         this.pi = pi;
         this.client = client;
@@ -50,13 +52,21 @@ public sealed class Plugin : IDalamudPlugin
             ex => log.Error(ex, "Could not persist Target Ledger settings."));
         recoveryNotice = settings.Recovered;
         location = new(data, log);
-        discord = new(settings.Value);
-        history = new(Path.Combine(pi.GetPluginConfigDirectory(), "history"), discord.OnCommitted, discord.Pause);
-        book = new((row, started) => { if (!history.TryAdd(row, discord.RouteFor(started))) saturated = true; });
+        var directory = pi.GetPluginConfigDirectory();
+        screenshots = new(Path.Combine(directory, "screenshots"), new ViewportCapture(textures, readback).WriteAsync,
+            (source, token) => textures.CreateFromImageAsync(source, true, "Target Ledger preview", token),
+            type => log.Warning("Target Ledger screenshot failed ({ErrorType}).", type));
+        discord = new(settings.Value, readScreenshot: screenshots.ReadForDiscord);
+        history = new(Path.Combine(directory, "history"), discord.OnCommitted, discord.Pause);
+        book = new((row, started) =>
+        {
+            if (!history.TryAdd(row, discord.RouteFor(started))) saturated = true;
+            NotifyChat(row.Player, row.To, row);
+        });
         feed = new(interop, framework, objects, settings.Value);
         present = IsPresent;
         here = () => CaptureEnd(null);
-        window = new(pi, settings.Value, history, () => book.Active, Failed, Retry, discord);
+        window = new(pi, settings.Value, history, () => book.Active, Failed, Retry, discord, screenshots);
         command = new((_, _) => { if (drawFailures >= 3) RecoverDraw(); else window.Toggle(); }) { HelpMessage = window.Help };
         try
         {
@@ -100,7 +110,9 @@ public sealed class Plugin : IDalamudPlugin
             var language = config.Language;
             var enabled = config.Enabled;
             var notify = config.ChatEnabled;
+            var capture = config.ScreenshotsEnabled;
             window.Draw();
+            if (capture && !config.ScreenshotsEnabled) screenshots.CancelPending();
             if (notify != config.ChatEnabled) chatFailures = 0;
             if (language != config.Language) command.HelpMessage = window.Help;
             if (enabled != config.Enabled)
@@ -126,6 +138,8 @@ public sealed class Plugin : IDalamudPlugin
         if (stopped) return;
         var now = Environment.TickCount64;
         settings.Tick(now);
+        if (screenshots.TakeNotice() is { } notice)
+            chat.PrintError("Target Ledger · " + Loc.Get(settings.Value.Language, notice));
         if (discord.TakePauseNotice()) chat.PrintError(Loc.Get(settings.Value.Language, "DiscordNotice"));
         if (discord.TakeOverflowNotice()) chat.PrintError("Target Ledger · Discord  " + Loc.Get(settings.Value.Language, "DiscordFull"));
         if (recoveryNotice)
@@ -164,7 +178,7 @@ public sealed class Plugin : IDalamudPlugin
                     feed.Bind(new(me.GameObjectId, location.Identity(me.Name.TextValue, (ushort)me.HomeWorld.RowId),
                         new(client.TerritoryType, client.MapId)));
                 }
-                Drain();
+                Drain(true);
                 if (book.Active.Count != 0 && now >= nextCheck)
                 {
                     nextCheck = now + 1000;
@@ -180,13 +194,16 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private void NotifyStart(string player, Location start, in Edge edge)
+    private void NotifyChat(string player, Location place, TargetSession? ended = null)
     {
         if (stopped || !settings.Value.ChatEnabled || chatFailures >= 3) return;
         try
         {
-            // Local chat output only. Begin has already rejected duplicate assignments.
-            chat.Print(ChatNotice.Build(settings.Value.Language, player, start, edge.Other, edge.Self), "Target Ledger");
+            var language = settings.Value.Language;
+            var message = ended == null
+                ? ChatNotice.Build(language, player, place, place.OtherWorld, place.SelfWorld)
+                : ChatNotice.End(language, ended);
+            chat.Print(message, "Target Ledger");
             chatFailures = 0;
         }
         catch (Exception)
@@ -196,8 +213,10 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
-    private void Drain()
+    private void Drain(bool allowCapture = false)
     {
+        DateOnly? capturedDay = null;
+        (Guid Id, Task<byte[]?> Digest)? frame = null;
         while (feed.TryRead(out var edge))
         {
             var actor = edge.Actor;
@@ -206,8 +225,23 @@ public sealed class Plugin : IDalamudPlugin
                 if (book.Contains(actor) || string.IsNullOrWhiteSpace(edge.StartName)) continue;
                 var player = location.Identity(edge.StartName, edge.World);
                 var start = location.Read(edge.Observer.Area, edge.Self, edge.Other);
-                if (book.Begin(actor, edge.Observer.Name, player, edge.At, start))
-                    NotifyStart(player, start, edge);
+                (Guid Id, Task<byte[]?> Digest)? screenshot = null;
+                if (allowCapture && edge.Screenshot && settings.Value.ScreenshotsEnabled)
+                {
+                    // Simultaneous starts share the same game frame and one disk write.
+                    var day = DateOnly.FromDateTime(edge.At.Wall.DateTime);
+                    if (capturedDay != day)
+                    {
+                        capturedDay = day;
+                        frame = screenshots.TryCapture(edge.At.Wall, Environment.TickCount64, discord.RouteFor(edge.At.Tick) != 0);
+                    }
+                    screenshot = frame;
+                }
+                if (book.Begin(actor, edge.Observer.Name, player, edge.At, start, screenshot?.Id))
+                {
+                    discord.OnStarted(book.Active[^1], screenshot?.Digest);
+                    NotifyChat(player, start);
+                }
             }
             else if (book.Contains(actor))
                 book.Finish(actor, edge.At, EndReason.Released, location.Read(edge.Observer.Area, edge.Self, edge.Other));
@@ -249,6 +283,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             var area = feed.Current?.Area;
             feed.Bind(null);
+            screenshots.CancelPending();
             nextBind = 0;
             Drain();
             if (book.Active.Count == 0) return;
@@ -267,6 +302,7 @@ public sealed class Plugin : IDalamudPlugin
             End(EndReason.Unloaded);
             history.Flush();
             discord.Dispose();
+            screenshots.Dispose();
             settings.Flush();
         }
     }

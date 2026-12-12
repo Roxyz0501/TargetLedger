@@ -12,7 +12,7 @@ internal sealed record Observer(ulong Id, string Name, Area Area)
     public object Lifetime { get; } = new();
 }
 internal readonly record struct Edge(Observer Observer, Actor Actor, Stamp At, string? StartName,
-    ushort World, Vector2? Self, Vector2 Other);
+    ushort World, Vector2? Self, Vector2 Other, bool Screenshot = false);
 
 // The hook copies value data only. Decoding map/world names, updating the UI and
 // writing history happen outside the detour. No game pointers survive the callback.
@@ -72,7 +72,7 @@ internal sealed unsafe class TargetFeed(IGameInteropProvider interop, IFramework
                 var pos = me.Position;
                 self = new(pos.X, pos.Z);
             }
-            var signal = Copy(seen, source, self, Stamp.Now);
+            var signal = Copy(seen, source, self, Stamp.Now, config.ScreenshotsEnabled);
             lock (inbox)
             {
                 if (seen.Lifetime != observer?.Lifetime) return;
@@ -89,10 +89,10 @@ internal sealed unsafe class TargetFeed(IGameInteropProvider interop, IFramework
         }
     }
 
-    internal static Edge Copy(Observer seen, Character* source, Vector2? self, Stamp now)
+    internal static Edge Copy(Observer seen, Character* source, Vector2? self, Stamp now, bool screenshot = false)
         => new(seen, new(source->ObjectIndex, source->EntityId), now,
             source->TargetId.Id == seen.Id ? source->NameString : null, source->HomeWorld,
-            self, new(source->Position.X, source->Position.Z));
+            self, new(source->Position.X, source->Position.Z), screenshot && source->TargetId.Id == seen.Id);
 
     public void Dispose()
     {

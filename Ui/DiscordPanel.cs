@@ -20,6 +20,9 @@ internal sealed partial class LedgerWindow
         ImGui.Spacing();
         ImGui.TextColored(Teal, "Discord");
         ImGui.TextWrapped(T("DiscordScope"));
+        ImGui.PushStyleColor(ImGuiCol.Text, Amber);
+        ImGui.TextWrapped(T("ShotsDiscord"));
+        ImGui.PopStyleColor();
         ImGui.Spacing();
 
         var configured = discord.Configured;

@@ -97,6 +97,15 @@ unsafe
     bool received = feed.TryRead(out var first);
     Check(received && first.StartName == "Player One" && first.Observer.Area.Map == 73, $"queued start {received} {first}");
     Check(feed.TryRead(out var end) && end.StartName == null && end.Observer.Area.Map == 74 && !feed.HasPending, "same-frame release");
+    Check(!first.Screenshot && !end.Screenshot, "no image requested by default");
+    config.ScreenshotsEnabled = true;
+    source.TargetId.Id = local;
+    feed.Observe(nextFloor, &source, other);
+    source.TargetId.Id = other;
+    feed.Observe(nextFloor, &source, local);
+    config.ScreenshotsEnabled = false;
+    Check(feed.TryRead(out var shot) && shot.Screenshot && shot.StartName != null, "start opt-in copied at signal");
+    Check(feed.TryRead(out var release) && !release.Screenshot && release.StartName == null, "never capture a release");
     feed.Bind(new Observer(local, "Replacement", owner.Area));
     feed.Observe(owner, &source, local);
     Check(!feed.HasPending, "drop stale zone notification");
@@ -133,7 +142,7 @@ Release(two);
 Release(two);
 Release(one);
 Check(completed.Count == 2 && book.Active.Count == 0 && completed[0].Player != completed[1].Player, "out of order");
-Check(starts.Count == 2, "silent end");
+Check(starts.Count == 2, "end does not create a second start");
 Check(completed.All(row => row.DurationMs == 517 && row.Start == when && row.End == finish.Wall &&
     row.From == fromHere && row.To == toThere && row.Owner == owner.Name), "duration / day rollover");
 Begin(one);
@@ -159,7 +168,25 @@ foreach (var reason in new[] { EndReason.Logout, EndReason.Unloaded, EndReason.D
     Check(book.Active.Count == 0 && completed.Count == n + 2 && completed[^1].Reason == reason, "close once");
 }
 Check(completed.Select(x => x.Id).Distinct().Count() == completed.Count, "unique sessions");
-Check(starts.Count == completed.Count, "close and despawn do not notify");
+Check(starts.Count == completed.Count, "one end per start including despawn and close");
+foreach (string code in Loc.Codes)
+{
+    Location where = toThere with { SelfWorld = rawSelf, OtherWorld = rawOther };
+    foreach (var reason in Enum.GetValues<EndReason>())
+    {
+        var row = completed[0] with { Reason = reason, To = where };
+        var message = ChatNotice.End(code, row);
+        Check(message.TextValue.Contains(row.Player) && message.TextValue.Contains("00:00:00.517") &&
+            message.TextValue.Contains(Loc.Get(code, reason.ToString())), "end contains observer, elapsed and reason");
+        var markers = Links(message);
+        Check(markers.Length == 2 && markers[0].DataString == "m:129,74,-65432,123456" &&
+            markers[1].DataString == "m:129,74,12389,-30770", "end links use final location");
+    }
+    var unknown = completed[0] with { Reason = EndReason.Lost, To = where with { Other = null, Self = null } };
+    Check(Links(ChatNotice.End(code, unknown)).Length == 0, "never reuse start or stale end links");
+    Check(ChatNotice.End(code, unknown with { DurationMs = 0 }).TextValue.Contains("00:00:00.000"), "same tick end");
+    Check(ChatNotice.End(code, unknown with { DurationMs = 90_062_003 }).TextValue.Contains("25:01:02.003"), "more than one day");
+}
 
 var sandbox = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "test-" + Guid.NewGuid().ToString("N")));
 try

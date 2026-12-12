@@ -33,7 +33,8 @@ internal sealed partial class LedgerWindow : IDisposable
     private LedgerRow?[] saved = [], current = [];
 
     public LedgerWindow(IDalamudPluginInterface pi, Configuration config, HistoryStore history,
-        Func<IReadOnlyList<ActiveTarget>> active, Func<bool> failed, Action retry, IDiscordControl discord)
+        Func<IReadOnlyList<ActiveTarget>> active, Func<bool> failed, Action retry, IDiscordControl discord,
+        IScreenshots screenshots)
     {
         this.config = config;
         this.history = history;
@@ -41,6 +42,7 @@ internal sealed partial class LedgerWindow : IDisposable
         this.failed = failed;
         this.retry = retry;
         this.discord = discord;
+        this.screenshots = screenshots;
         settingsPanel = DrawSettings;
         languagePanel = DrawLanguage;
         supportPanel = DrawSupport;
@@ -60,7 +62,7 @@ internal sealed partial class LedgerWindow : IDisposable
     public void Toggle()
     {
         open = !open;
-        if (!open) DiscardUrl();
+        if (!open) CloseWindow();
     }
     public void OpenSettings() => open = showSettings = true;
     public string Help => Loc.Get(config.Language, "Help");
@@ -130,8 +132,9 @@ internal sealed partial class LedgerWindow : IDisposable
         finally
         {
             ImGui.End();
-            if (!open) DiscardUrl();
+            if (!open) CloseWindow();
         }
+        if (preview != null) DrawPreview();
     }
 
     private void DrawLanguage()
@@ -153,6 +156,7 @@ internal sealed partial class LedgerWindow : IDisposable
         ImGui.TextWrapped(T("Privacy"));
         ImGui.Spacing();
         ImGui.TextWrapped(T("Coverage"));
+        DrawShotSettings();
         DrawDiscord();
     }
 
@@ -306,7 +310,7 @@ internal sealed partial class LedgerWindow : IDisposable
                             cache[i] = new LedgerRow(targets[i], language);
                         else if (sessions != null)
                             cache[i] ??= new LedgerRow(sessions[i], language);
-                        DrawRow(cache[i]!, now);
+                        DrawRow(cache[i]!, now, i);
                     }
             }
             finally { clipper.Destroy(); }
@@ -314,7 +318,7 @@ internal sealed partial class LedgerWindow : IDisposable
         finally { ImGui.EndTable(); }
     }
 
-    private void DrawRow(LedgerRow row, long now)
+    private void DrawRow(LedgerRow row, long now, int index)
     {
         ImGui.TableNextRow();
         if (ImGui.TableNextColumn())
@@ -322,6 +326,7 @@ internal sealed partial class LedgerWindow : IDisposable
             ImGui.PushFont(gameFont);
             try { Line(row.Player, Teal); Line(row.Owner, Muted); }
             finally { ImGui.PopFont(); }
+            DrawShotButton(row, index);
         }
         if (ImGui.TableNextColumn())
         {
@@ -360,7 +365,7 @@ internal sealed partial class LedgerWindow : IDisposable
 
     public void Dispose()
     {
-        DiscardUrl();
+        CloseWindow();
         foreach (var font in fonts) font.Dispose();
     }
 }

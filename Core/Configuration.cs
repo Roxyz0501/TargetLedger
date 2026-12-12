@@ -9,12 +9,60 @@ internal sealed class Configuration
     private readonly object gate = new();
     private bool enabled = true;
     private bool chatEnabled = true;
+    private bool screenshotsEnabled;
+    private long captureSince;
+    private CancellationTokenSource? capturePermission;
     private string language = "en";
     private bool discordEnabled, discordLocked;
     private string? protectedWebhook;
     private byte[]? fingerprint;
     public bool Enabled { get => Volatile.Read(ref enabled); set { lock (gate) Volatile.Write(ref enabled, value); } }
     public bool ChatEnabled { get { lock (gate) return chatEnabled; } set { lock (gate) chatEnabled = value; } }
+    public bool ScreenshotsEnabled
+    {
+        get => Volatile.Read(ref screenshotsEnabled);
+        set
+        {
+            CancellationTokenSource? previous;
+            lock (gate)
+            {
+                if (value == screenshotsEnabled) return;
+                previous = capturePermission;
+                capturePermission = null;
+                captureSince = Environment.TickCount64;
+                Volatile.Write(ref screenshotsEnabled, value);
+            }
+            // Never run cancellation callbacks under the configuration lock.
+            previous?.Cancel();
+            previous?.Dispose();
+        }
+    }
+
+    // Transient consent only. Switching capture off and back on must not revive old images.
+    internal CancellationToken CapturePermission(long startTick)
+    {
+        lock (gate)
+        {
+            if (!screenshotsEnabled || startTick <= captureSince) return default;
+            return (capturePermission ??= new()).Token;
+        }
+    }
+
+    internal bool MayUpload(CancellationToken permission)
+    {
+        lock (gate)
+            return discordEnabled && fingerprint != null && screenshotsEnabled &&
+                capturePermission != null && capturePermission.Token == permission;
+    }
+
+    internal void ReleaseCapturePermission()
+    {
+        lock (gate)
+        {
+            capturePermission?.Dispose();
+            capturePermission = null;
+        }
+    }
     public string Language { get { lock (gate) return language; } set { lock (gate) language = value; } }
     public bool DiscordEnabled
     {
@@ -65,13 +113,14 @@ internal sealed class Configuration
         }
     }
 
-    internal Settings Snapshot() { lock (gate) return new(enabled, language, discordEnabled, protectedWebhook, chatEnabled); }
+    internal Settings Snapshot() { lock (gate) return new(enabled, language, discordEnabled, protectedWebhook, chatEnabled, screenshotsEnabled); }
 }
 
 internal readonly record struct Settings(bool Enabled, string Language,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DiscordEnabled = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProtectedWebhook = null,
-    bool ChatEnabled = true)
+    bool ChatEnabled = true,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ScreenshotsEnabled = false)
 {
     public override string ToString() => $"Settings ({Language}, Enabled={Enabled}, DiscordEnabled={DiscordEnabled})";
 }
@@ -110,6 +159,7 @@ internal sealed class ConfigurationStore : IDisposable
         Value.Language = initial?.Language ?? firstLanguage();
         Value.Enabled = initial?.Enabled ?? true;
         Value.ChatEnabled = initial?.ChatEnabled ?? true;
+        Value.ScreenshotsEnabled = !Recovered && initial?.ScreenshotsEnabled == true;
         if (initial is { } loaded) Value.RestoreDiscord(loaded, Recovered);
         if (Recovered) Flush();
     }
@@ -127,7 +177,8 @@ internal sealed class ConfigurationStore : IDisposable
             string? cipher = root.TryGetProperty(nameof(Settings.ProtectedWebhook), out var secret) ? secret.GetString() : null;
             if (cipher != null && (cipher.Length > 8192 || !System.Buffers.Text.Base64.IsValid(cipher))) cipher = "";
             bool chat = !root.TryGetProperty(nameof(Settings.ChatEnabled), out var chatFlag) || chatFlag.GetBoolean();
-            return new Settings(flag.GetBoolean(), code.GetString()!, discord, cipher, chat);
+            bool screenshots = root.TryGetProperty(nameof(Settings.ScreenshotsEnabled), out var capture) && capture.GetBoolean();
+            return new Settings(flag.GetBoolean(), code.GetString()!, discord, cipher, chat, screenshots);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
         { return null; }

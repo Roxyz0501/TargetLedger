@@ -8,6 +8,8 @@ internal sealed class LedgerRow
     public readonly record struct Spot(string Map, string Self, string Other, string Id);
 
     public readonly object Source;
+    public readonly Guid? ScreenshotId;
+    public readonly DateTimeOffset Started;
     public readonly string Player, Owner, Start, End, StartZone, EndZone, Reason;
     public readonly Spot From;
     public readonly Spot? To;
@@ -19,6 +21,8 @@ internal sealed class LedgerRow
     public LedgerRow(TargetSession row, int language)
     {
         Source = row;
+        ScreenshotId = row.ScreenshotId;
+        Started = row.Start;
         Player = row.Player;
         Owner = row.Owner;
         Start = Stamp(row.Start);
@@ -35,6 +39,8 @@ internal sealed class LedgerRow
     public LedgerRow(ActiveTarget row, int language)
     {
         Source = row;
+        ScreenshotId = row.ScreenshotId;
+        Started = row.Start;
         Player = row.Player;
         Owner = row.Owner;
         Start = Stamp(row.Start);

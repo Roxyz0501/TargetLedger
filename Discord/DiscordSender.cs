@@ -7,7 +7,9 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
     private readonly object gate = new();
     private readonly Configuration config;
     private readonly DiscordTransport transport;
-    private readonly Queue<TargetSession?> queue = new();
+    private readonly record struct Pending(TargetSession? Row, bool Start, CancellationToken Capture);
+    private readonly Queue<Pending> queue = new();
+    private readonly Func<TargetSession, CancellationToken, Task<byte[]?>>? readScreenshot;
     private const int Capacity = 128, Batch = 5;
     private Task? worker;
     private CancellationTokenSource? active;
@@ -20,9 +22,11 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
     private bool overflowReported;
     private volatile DiscordStatus status;
 
-    public DiscordSender(Configuration config, HttpMessageHandler? handler = null)
+    public DiscordSender(Configuration config, HttpMessageHandler? handler = null,
+        Func<TargetSession, CancellationToken, Task<byte[]?>>? readScreenshot = null)
     {
         this.config = config;
+        this.readScreenshot = readScreenshot;
         transport = new(handler);
         var saved = config.ReadWebhook();
         var url = WebhookEndpoint.Normalize(saved);
@@ -142,20 +146,41 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
         lock (gate) return enabled && !paused && !stopping && startTick > since ? route : 0;
     }
 
+    public void OnStarted(ActiveTarget row, Task<byte[]?>? screenshotDigest)
+    {
+        lock (gate)
+        {
+            if (!enabled || paused || stopping || row.StartTick <= since) return;
+            var capture = readScreenshot != null && row.ScreenshotId != null && screenshotDigest != null
+                ? config.CapturePermission(row.StartTick) : default;
+            // Transient view for the uploader only. Start payloads never render end
+            // fields and never write a partially completed observation to history.
+            var notice = new TargetSession(default, row.Owner, row.Player, row.Start, default, 0,
+                row.From, row.From, default, capture.CanBeCanceled ? row.ScreenshotId : null)
+                { ScreenshotDigest = capture.CanBeCanceled ? screenshotDigest : null };
+            Enqueue(new(notice, true, capture));
+        }
+    }
+
     public void OnCommitted(TargetSession row, long permission)
     {
         lock (gate)
         {
             if (stopping || !enabled || paused || permission != route) return;
-            if (queue.Count >= Capacity)
-            {
-                status = DiscordStatus.Full;
-                if (!overflowReported) overflowReported = overflowNotice = true;
-                return;
-            }
-            queue.Enqueue(row);
-            worker ??= Task.Run(Run);
+            Enqueue(new(row, false, default));
         }
+    }
+
+    private void Enqueue(Pending item)
+    {
+        if (queue.Count >= Capacity)
+        {
+            status = DiscordStatus.Full;
+            if (!overflowReported) overflowReported = overflowNotice = true;
+            return;
+        }
+        queue.Enqueue(item);
+        worker ??= Task.Run(Run);
     }
 
     public void Test()
@@ -165,7 +190,7 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
             if (stopping || paused || endpoint == null || testQueued || active != null || queue.Count != 0) return;
             testQueued = true;
             status = DiscordStatus.Sending;
-            queue.Enqueue(null);
+            queue.Enqueue(default);
             worker ??= Task.Run(Run);
         }
     }
@@ -187,7 +212,7 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
         {
             long current;
             Uri url;
-            bool test;
+            bool test, start;
             using var cancel = new CancellationTokenSource();
             lock (gate)
             {
@@ -199,7 +224,8 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
                 }
                 current = route;
                 url = endpoint;
-                test = queue.Peek() == null;
+                test = queue.Peek().Row == null;
+                start = queue.Peek().Start;
                 active = cancel;
                 status = DiscordStatus.Sending;
             }
@@ -207,19 +233,38 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
             Delivery result = default;
             try
             {
-                // Let entries from the same local commit arrive together.
+                // Coalesce simultaneous starts or a burst from one local commit.
+                // Never merge an end with a start or let an end overtake its start.
                 if (!test) await Task.Delay(100, cancel.Token).ConfigureAwait(false);
                 TargetSession[] rows;
+                CancellationToken revoked = default;
                 lock (gate)
                 {
                     cancel.Token.ThrowIfCancellationRequested();
+                    int count = 0;
                     if (test) queue.Dequeue();
-                    rows = test ? [] : new TargetSession[Math.Min(Batch, queue.Count)];
-                    for (int i = 0; i < rows.Length; i++) rows[i] = queue.Dequeue()!;
+                    else
+                    {
+                        foreach (var pending in queue)
+                        {
+                            if (pending.Start != start || count == Batch) break;
+                            count++;
+                        }
+                    }
+                    rows = test ? [] : new TargetSession[count];
+                    for (int i = 0; i < rows.Length; i++)
+                    {
+                        var item = queue.Dequeue();
+                        var row = item.Row!;
+                        if (start && row.ScreenshotId != null)
+                        {
+                            if (config.MayUpload(item.Capture)) revoked = item.Capture;
+                            else row = row with { ScreenshotId = null, ScreenshotDigest = null };
+                        }
+                        rows[i] = row;
+                    }
                 }
-                var language = config.Language;
-                var body = test ? DiscordPayload.Test(language) : DiscordPayload.Build(rows, language);
-                result = await Deliver(url, body, cancel.Token).ConfigureAwait(false);
+                result = await Deliver(url, rows, start, config.Language, revoked, cancel.Token).ConfigureAwait(false);
             }
             catch (Exception)
             {
@@ -245,9 +290,16 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
         }
     }
 
-    private async Task<Delivery> Deliver(Uri url, byte[] body, CancellationToken token)
+    private async Task<Delivery> Deliver(Uri url, TargetSession[] rows, bool start, string language, CancellationToken revoked,
+        CancellationToken token)
     {
-        // A rejected HTTP 429 is the only response safe to replay automatically.
+        bool MayAttach() => revoked.CanBeCanceled && config.MayUpload(revoked);
+        using var images = MayAttach() ? new DiscordFiles(rows.Length) : null;
+        using var upload = images == null ? null : CancellationTokenSource.CreateLinkedTokenSource(token, revoked);
+        DiscordFiles? attached = null;
+        byte[]? body = null;
+        // Only an explicit rejection permits another POST. Recheck capture consent
+        // after any rate-limit wait, after reading, and just before each upload.
         for (int attempt = 1; ; attempt++)
         {
             long delay;
@@ -260,7 +312,29 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
             if (delay > 30_000) return new(false, Pause: true);
             if (delay > 0) await Task.Delay((int)delay, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            var response = await transport.Post(url, body, token).ConfigureAwait(false);
+            if (attempt == 1 && images != null && MayAttach())
+            {
+                await images.Load(rows, readScreenshot!, upload!.Token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (images.Count > 0) attached = images;
+            }
+            if (attached != null && !MayAttach())
+            {
+                attached.Dispose();
+                attached = null;
+                body = null;
+            }
+            body ??= rows.Length == 0 ? DiscordPayload.Test(language) :
+                start ? DiscordPayload.Start(rows, language, attached) : DiscordPayload.Build(rows, language);
+            var response = await transport.Post(url, body, attached == null ? token : upload!.Token, attached)
+                .ConfigureAwait(false);
+            if (response.TooLarge && attached != null && attempt < 3)
+            {
+                attached.Dispose();
+                attached = null;
+                body = null;
+                continue;
+            }
             if (response.WaitMs > 0)
             {
                 lock (gate)
@@ -290,6 +364,7 @@ internal sealed class DiscordSender : IDiscordControl, IDisposable
             task.GetAwaiter().GetResult();
         }
         lock (gate) endpoint = null;
+        config.ReleaseCapturePermission();
         transport.Dispose();
     }
 }

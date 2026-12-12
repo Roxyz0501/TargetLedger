@@ -29,20 +29,35 @@ internal static unsafe class Program
         Check(Loc.Get("??", "Help") == Loc.Get("en", "Help"), "English fallback");
         Check(Loc.Get("ja", "Unknown") == "Unknown", "unknown key");
         Check(Loc.Codes.SequenceEqual(StandardPluginTabs.Languages.Select(pair => pair.Code)), "language order");
-        Check(Loc.Messages.ContainsKey("ChatEnabled") && Loc.Messages.ContainsKey("ChatStart"), "chat translations");
+        foreach (string key in new[] { "ChatEnabled", "ChatStart", "ChatEnd", "NotifyStart", "NotifyEnd", "DiscordScope", "DiscordEnable" })
+            Check(Loc.Messages.ContainsKey(key), key);
+        foreach (string key in new[] { "ShotsEnabled", "ShotsPrivacy", "ShotsDiscord", "ShotsBusy", "ShotsPaused", "ShotsMissing" })
+            Check(Loc.Messages.ContainsKey(key), key);
         foreach (var (key, row) in Loc.Messages)
         {
             Check(row.Length == 7, key);
             foreach (var value in row)
             {
-                var parts = value.Split("{0}");
-                Check(parts.Length == (key == "ChatStart" ? 2 : 1) && !string.IsNullOrWhiteSpace(value)
-                    && parts.All(part => !part.Contains('{') && !part.Contains('}')), key);
-                if (key == "ChatStart")
-                    Check(string.Format(value, "Sample Player@World") == parts[0] + "Sample Player@World" + parts[1], "chat player and world");
+                int expected = key switch { "ChatStart" => 1, "ChatEnd" => 3, _ => 0 };
+                string remaining = value;
+                for (int index = 0; index < expected; index++)
+                {
+                    var placeholder = "{" + index + "}";
+                    Check(remaining.Split(placeholder).Length == 2, $"exactly one {placeholder} in {key}");
+                    remaining = remaining.Replace(placeholder, "");
+                }
+                Check(!string.IsNullOrWhiteSpace(remaining) && !remaining.Contains('{') && !remaining.Contains('}'), key);
+                if (expected != 0)
+                {
+                    string text = string.Format(value, "Sample Player@World", "00:00:00.554", "EndReason");
+                    Check(text.Contains("Sample Player@World") && (expected == 1 ||
+                        text.Contains("00:00:00.554") && text.Contains("EndReason")), "localized chat notification");
+                }
             }
         }
         Check(string.Format(Loc.Get("ja", "ChatStart"), "Sample Player@World") == "Sample Player@World があなたをターゲットしました。", "Japanese chat notice");
+        Check(string.Format(Loc.Get("ja", "ChatEnd"), "Sample Player@World", "00:00:00.554", Loc.Get("ja", "Lost"))
+            == "Sample Player@World からのターゲット終了　継続時間 00:00:00.554（見失い）", "Japanese end notice");
         foreach (var reason in Enum.GetNames<EndReason>()) Check(Loc.Messages.ContainsKey(reason), reason);
         foreach (var status in Enum.GetNames<DiscordStatus>()) Check(Loc.Messages.ContainsKey("Discord" + status), status);
         var start = new DateTimeOffset(2026, 1, 1, 23, 59, 59, 750, TimeSpan.FromHours(9));
@@ -55,7 +70,7 @@ internal static unsafe class Program
         Check(rowData.StartZone == "UTC+09:00" && rowData.Elapsed(0) == "00:00:00.554", "local time");
         Check(rowData.From.Other == "相手   X 20.0   Y 21.5" && rowData.To?.Other == "相手   —", "map positions");
         Check(rowData.Reason == "見失い" && !rowData.Confirmed, "end reason");
-        var target = new ActiveTarget(example.Owner, example.Player, start, origin, 500);
+        var target = new ActiveTarget(example.Owner, example.Player, start, origin, 500, Guid.NewGuid());
         var live = new LedgerRow(target, 0);
         var duration = live.Elapsed(501);
         Check(ReferenceEquals(duration, live.Elapsed(1499)), "elapsed cache");
@@ -80,7 +95,8 @@ internal static unsafe class Program
         io.ConfigInputTrickleEventQueue = false;
         using var history = new HistoryStore(root);
         for (int i = 0; i < 75; ++i)
-            Check(history.TryAdd(session with { Id = Guid.NewGuid(), Player = $"Viewer {i}@Test", Reason = (EndReason)(i % 6) }), "enqueue");
+            Check(history.TryAdd(session with { Id = Guid.NewGuid(), Player = $"Viewer {i}@Test", Reason = (EndReason)(i % 6),
+                ScreenshotId = i % 2 == 0 ? Guid.NewGuid() : null }), "enqueue");
         history.Flush();
         Check(!history.Failed, history.WriteError ?? "save");
         var rev = history.Revision;
@@ -88,7 +104,8 @@ internal static unsafe class Program
         var config = new Configuration { Language = "ja" };
         var pi = DispatchProxy.Create<IDalamudPluginInterface, FontHost>();
         var discord = new FakeDiscord();
-        using var ui = new LedgerWindow(pi, config, history, () => targets, () => false, () => { }, discord);
+        var screenshots = new FakeScreenshots();
+        using var ui = new LedgerWindow(pi, config, history, () => targets, () => false, () => { }, discord, screenshots);
         io.Fonts.Build();
         string glyphs = string.Concat(Loc.Messages.Values.SelectMany(row => row))
             + string.Concat(StandardPluginTabs.Languages.Select(l => l.SelfName)) + "—";
@@ -182,7 +199,6 @@ internal static unsafe class Program
         Check(SpinWait.SpinUntil(() => !history.Loading, 3000) && history.Page?.Rows.Length == 1
             && history.Page.Rows[0].Player == "Viewer 72@Test", "native search on Enter");
         Frame();
-        Tab(2);
         // Offsets from the tab bar in the Japanese 17 px UI fixture.
         void Click(float x, float y)
         {
@@ -194,12 +210,86 @@ internal static unsafe class Program
             io.AddMouseButtonEvent(0, false);
             Frame(); Frame();
         }
+        void CheckTexture(float ratio)
+        {
+            Frame();
+            var draw = ImGui.GetDrawData();
+            for (int i = 0; i < draw.CmdListsCount; i++)
+            {
+                var list = new ImDrawListPtr(draw.CmdLists[i]);
+                for (int j = 0; j < list.CmdBuffer.Size; j++)
+                {
+                    var cmd = list.CmdBuffer[j];
+                    if (cmd.TextureId.Handle != 77) continue;
+                    int index = (int)cmd.IdxOffset;
+                    var a = list.VtxBuffer[(int)cmd.VtxOffset + list.IdxBuffer[index]];
+                    var b = list.VtxBuffer[(int)cmd.VtxOffset + list.IdxBuffer[index + 2]];
+                    var extent = b.Pos - a.Pos;
+                    Check(extent.X > 1 && extent.Y > 1 && Math.Abs(extent.X / extent.Y - ratio) < .002f, "aspect fit");
+                    Check(a.Pos.X >= cmd.ClipRect.X - 1 && a.Pos.Y >= cmd.ClipRect.Y - 1 &&
+                        b.Pos.X <= cmd.ClipRect.Z + 1 && b.Pos.Y <= cmd.ClipRect.W + 1, "preview is inside the canvas");
+                    return;
+                }
+            }
+            throw new InvalidOperationException("Missing texture");
+        }
+        Check(screenshots.Opens == 0 && screenshots.FolderRequests == 0, "no preview reads on history or tab changes");
+        Click(25, 105);
+        Check(screenshots.Opens == 1 && screenshots.Id == history.Page!.Rows[0].ScreenshotId
+            && screenshots.Start == session.Start, "history opens matching shot and date");
+        for (int n = 0; n < 50; ++n) Frame();
+        Check(screenshots.Opens == 1 && screenshots.Loading, "no repeated reads while loading");
+        screenshots.Loading = false;
+        Frame(); Frame();
+        Check(screenshots.Opens == 1, "missing image does not auto-retry");
+        Click(227, 143);
+        Check(screenshots.Opens == 2 && screenshots.Loading, "explicit preview retry");
+        screenshots.Loading = false;
+        var landscape = new FakeTexture(1920, 1080);
+        screenshots.Image = landscape;
+        CheckTexture(16f / 9);
+        ImGui.NewFrame();
+        ImGui.SetWindowSize(Loc.Get("ja", "TargetLedgerScreenshot") + "###TargetLedgerScreenshot", new(500, 310), ImGuiCond.Always);
+        ui.Draw();
+        ImGui.Render();
+        CheckTexture(16f / 9);
+        for (int n = 0; n < 120; n++) Frame();
+        Check(screenshots.Opens == 2 && !landscape.Disposed, "preview texture reused");
+        Click(227, 96);
+        Check(landscape.Disposed && screenshots.Closes == 1, "preview close releases texture");
+        Tab(1);
+        Click(25, 78);
+        Check(screenshots.Opens == 3 && screenshots.Id == active.ScreenshotId, "active row preview");
+        screenshots.Loading = false;
+        var portrait = new FakeTexture(1080, 1920);
+        screenshots.Image = portrait;
+        CheckTexture(9f / 16);
+        targets.Add(active with { Player = "Second Player@World" });
+        Frame(); Frame();
+        Click(25, 141);
+        var preview = (LedgerRow?)typeof(LedgerWindow).GetField("preview", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ui);
+        Check(preview?.Player == targets[1].Player && preview.Started == targets[1].Start, "shared frame uses clicked row metadata");
+        Check(screenshots.Opens == 3 && !portrait.Disposed, "shared frame reuses loaded image");
+        ui.Toggle();
+        Check(!ui.IsOpen && portrait.Disposed && screenshots.Closes == 2, "window close releases preview");
+        Frame();
+        ui.OpenSettings();
+        Frame(); Frame(); Frame();
+        Check(!config.ScreenshotsEnabled, "capture defaults off");
+        Click(12, 158);
+        Check(config.ScreenshotsEnabled && !discord.Enabled && discord.Tests == 0, "capture opt-in independent of Discord");
+        screenshots.Failed = true;
+        Frame();
+        Click(22, 229);
+        Check(screenshots.Retries == 1 && !screenshots.Failed, "explicit capture retry");
+        Click(12, 158);
+        Check(!config.ScreenshotsEnabled && screenshots.FolderRequests == 0, "capture off and no folder reads");
         Check(config.ChatEnabled, "chat notices default on");
         Click(12, 42);
         Check(!config.ChatEnabled && config.Enabled && !discord.Enabled && discord.Tests == 0, "disable only chat");
         Click(12, 42);
         Check(config.ChatEnabled && config.Enabled && !discord.Enabled && discord.Tests == 0, "enable only chat");
-        const int urlY = 177, deliveryY = 209, testY = 236;
+        const int urlY = 285, deliveryY = 317, testY = 344;
         byte[] draft = (byte[])typeof(LedgerWindow).GetField("urlDraft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ui)!;
         void TypeUrl(string example)
         {
@@ -257,6 +347,8 @@ internal static unsafe class Program
         ui.OpenSettings();
         Frame(); Frame();
         Check(draft.All(b => b == 0), "reopening does not repopulate the URL");
+        Click(130, 130);
+        Check(screenshots.FolderRequests == 1, "folder path obtained only on explicit click");
         ui.Toggle();
         long idle = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 5000; ++i) ui.Draw();

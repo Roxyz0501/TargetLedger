@@ -1,3 +1,29 @@
+# Target Ledger 1.0.3.0
+
+2026-12-12 · Windows x64 · .NET SDK 10.0.401 · Dalamud API 15
+
+Locked restore and clean Release rebuild passed with zero warnings or errors. StandardPluginInfo and StandardPluginTabs match the workspace templates byte for byte. The distribution has the same five entries and no additional runtime dependencies. The package contains no settings, captures, history or test fixtures.
+
+| Suite | Checks | Scenarios |
+| --- | ---: | --- |
+| Events | 3,532 | Incoming edges, repeated assignments, both local chat notices, end reasons, elapsed time across midnight and over 24 hours, clickable end coordinates, 1,063 installed territories |
+| UI | 4,138 | Seven languages and fonts, switching, active and history previews, missing images, resizing, shared frame with separate names, close and disposal |
+| Storage | 307 | Old records and settings, opt-in persistence, recovery defaults, same-day and overnight associations, batching |
+| Payload | 2,697 | Distinct localized start and end messages, length limits, duration, privacy |
+| Delivery | 167 | Mock HTTP, ordering, multipart mapping and deduplication, toggle and URL changes, missing files, size limits, 413 fallback, 429 waits, shutdown |
+| Screenshots | 1,045 | One-shot pipeline, pending and cancelled jobs, three-failure pause, private paths, digest verification, lazy preview, restart, SQLite and mock Discord together |
+| Viewport | 64 | SDK proxies, main viewport flags, 6 frame sizes, no upscaling, no overwrites, timeouts, disposal and late completion |
+
+Use `dotnet run -c Release --project tests/Screenshots -- --wic` and the same command for `tests/Viewport` on an API 15 development machine. The Windows-only diagnostic invokes the installed WIC stage with synthetic 111 × 69 pixels in eight formats, including padded row strides. All 16 encodes had valid JPEG markers, correct dimensions and larger output at quality 0.92 than at 0.20. Production uses public [one-shot viewport capture](https://dalamud.dev/api/Dalamud.Interface.Textures/Structs/ImGuiViewportTextureArgs/) before ImGui rendering, with a one-second first-frame deadline and two concurrent jobs at most. No desktop capture or standard game screenshot command is used.
+
+The end-to-end fixture produced one 8,653-byte JPEG for two players in a single observation frame. Both entries retained the link across a midnight boundary. One start POST included a single image, then one end POST included 00:00:12.345 without an image. Their combined mock request bodies were 10,265 bytes. One SQLite transaction persisted both rows. Previewing history issued zero extra requests. A separate five-session batch read three distinct requested files once each, including one missing file. Two attachments were present in the 1,957-byte synthetic start request and none in the 1,884-byte end request. The image budget is 8 MiB per file, 24 MiB per message and five seconds to wait for images. See [Discord attachment fields](https://docs.discord.com/developers/reference#uploading-files). The sample request is text-only. No real webhook was contacted.
+
+The idle budget is zero object reads, managed allocations and files for an unchanged closed window. A local fixture loading the Release DLL measured 25.2183 ms for 1,000,000 idle update/draw pairs, 0 B allocated, 0 object reads and 0 files. Native ImGui with cached mixed rows averaged 76.96 µs and 24 managed bytes per frame. A warmed preview loop performed 100,000 checks with no new decode, file access or allocation. The storage fixture measured 126,976 logical bytes for 157 synthetic sessions across 3 days in 4 batches. A screenshot link adds 54 bytes to a serialized history row. Unlinked rows add zero bytes. These figures are logical byte counts and local fixture timings.
+
+The synthetic launcher verified one SDK capture for two simultaneous players, two linked rows and three unlinked rows. Muting and duplicate assignments produced no extra chat output. Start and end links decoded to the expected signed coordinates using local map data. Live game event delivery, actual graphics-device readback, in-game chat and flag clicks, and delivery to a real Discord channel remain unverified.
+
+---
+
 # Target Ledger 1.0.2.0
 
 2026-12-12 · Windows x64 · .NET SDK 10.0.401 · Dalamud API 15

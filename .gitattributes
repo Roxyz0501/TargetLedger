@@ -1,0 +1,4 @@
+* text=auto eol=lf
+StandardPluginInfo.cs -text
+StandardPluginTabs.cs -text
+*.png binary

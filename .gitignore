@@ -1,0 +1,8 @@
+bin/
+obj/
+artifacts/
+*.user
+*.db*
+*.sqlite*
+.vs/
+imgui.ini

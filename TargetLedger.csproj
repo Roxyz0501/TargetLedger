@@ -1,0 +1,19 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>1.0.0.0</Version>
+    <Authors>Roxyz0501</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepoUrl>https://github.com/Roxyz0501/TargetLedger</RepoUrl>
+    <IconUrl>https://raw.githubusercontent.com/Roxyz0501/TargetLedger/main/images/icon.png</IconUrl>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="tests/**/*.cs;artifacts/**/*.cs" />
+    <EmbeddedResource Include="Ui/Locales.json" />
+    <None Update="LICENSE;images/icon.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

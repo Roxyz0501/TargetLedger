@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Dev>$(APPDATA)/XIVLauncher/addon/Hooks/dev</Dev>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(Dev)/*.dll" Exclude="$(Dev)/cimgui.dll;$(Dev)/cimguizmo.dll;$(Dev)/cimplot.dll;$(Dev)/nethost.dll;$(Dev)/Dalamud.Boot.dll;$(Dev)/e_sqlite3.dll" />
+    <None Include="$(Dev)/cimgui.dll" Link="cimgui.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../Ui/*.cs;../../Core/Configuration.cs;../../Core/Models.cs;../../HistoryStore.cs;../../StandardPlugin*.cs"/>
+    <EmbeddedResource Include="../../Ui/Locales.json" LogicalName="TargetLedger.Ui.Locales.json" />
+  </ItemGroup>
+</Project>

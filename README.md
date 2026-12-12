@@ -1,0 +1,46 @@
+# Target Ledger
+
+**Roxyz0501** · Dalamud API 15 · Windows x64 · [MIT](LICENSE) · [Releases](https://github.com/Roxyz0501/TargetLedger/releases)
+
+自分が他のプレイヤーからターゲットされた時間と場所を、PC内に記録します。追加のプラグインは不要です。
+
+## 導入と使い方
+
+1. `/xlsettings` の試験的機能で、カスタムプラグインリポジトリに次のURLを追加します。既に登録済みなら省略できます。
+
+   `https://raw.githubusercontent.com/Roxyz0501/DalamudPluginRepo/main/repo.json`
+
+2. `/xlplugins` で **Target Ledger** を検索してインストールします。初期設定では記録が有効です。
+3. `/targetledger` で画面を開閉します。閉じていても記録は続きます。
+
+| タブ | 操作 |
+| --- | --- |
+| ターゲット中 | 相手と自分の名前・ホームワールド、開始日時、経過時間、開始時のマップと双方のX・Y座標を確認できます。複数人は別々に表示します。 |
+| 履歴 | 1回のターゲットを1行にまとめ、終了日時、継続時間、終了地点、終了理由も表示します。開始日で絞り込むか、名前・ワールド・マップの一部を入力してEnterまたは「検索」を押します。「更新」で保存先を再確認できます。 |
+| 設定 | 記録を停止・再開できます。停止時は進行中の記録を「記録停止」で閉じます。 |
+| 言語設定 | 日本語、English、Deutsch、Français、한국어、简体中文、繁體中文に切り替えられます。 |
+
+時刻は記録したPCの現地時刻です。日時にカーソルを合わせるとUTCとの時差、マップ名に合わせるとエリアIDとマップIDが分かります。継続時間は端末の時刻調整とは独立して計測します。
+
+## 観測範囲と保存
+
+- ゲームが通知した他プレイヤーの通常ターゲットの変更が対象です。導入・再開前から続くターゲット、視線やフォーカスターゲット、NPC、クライアントに届かない操作は記録できません。記録時刻には通信や処理の遅れが含まれます。
+- 対象が自分から外れたことを確認した場合は「解除」です。「見失い」「エリア移動」「ログアウト」などは観測を終えた時刻です。相手が実際に解除した時刻は不明です。取得できない座標は「—」で示します。相手の座標も自分がいる階層の地図に投影します。
+- 開始・終了時にだけ位置を読み取ります。移動経路の保存や周囲全員の定期走査は行いません。記録中の相手に限り、画面内のオブジェクトがまだ存在するかを毎秒1回確認します。
+- 終了した記録はプラグイン設定フォルダーの `history/yyyy-MM-dd.sqlite` に開始日ごとに保存します。同じPCの同じ設定フォルダーを使うキャラクター間で履歴を共有します。キャラクター名や地点を含む平文のローカルデータです。自動削除や外部送信はありません。アカウントIDやコンテンツIDは保存しません。
+- 設定は変更があれば60秒ごととログアウト・正常終了時に保存します。強制終了すると、進行中や書き込み待ちの記録と未保存の設定は失われる場合があります。
+- 初回の表示言語はゲーム、Dalamud、英語の順で決まります。保存済みの選択を優先します。マップ名は記録時のゲームデータの言語のままです。
+
+## English
+
+Open **/targetledger** to review players who targeted you. Install **Target Ledger** from the shared repository above using `/xlsettings` and `/xlplugins`. Recording starts enabled. **Targeting you** shows current observations. **History** shows one row per completed observation with both names and home worlds, local timestamps, elapsed time, end reason and map coordinates at both ends. Filter by start date or press Enter to search by name, world or map. Use **Settings** to pause.
+
+Only hard target changes seen by this client can be recorded. Existing targets at startup and changes outside client visibility can be missed. Lost sight and zoning mark the end of observation. Unknown positions show a dash. Both positions use your current map. Local unencrypted history is shared by characters using the same configuration folder and retained until removed. No uploads or tracking between endpoints.
+
+**Language settings** offers Japanese, English, German, French, Korean, Simplified Chinese and Traditional Chinese. First launch checks the game, then Dalamud, then English. Saved choices persist. Map names retain the game language used at capture.
+
+## Build
+
+Use the .NET 10 SDK, the Dalamud API 15 development files and PowerShell. Run `./package.ps1` to restore locked dependencies, rebuild Release and verify the ZIP. See [validation notes](VALIDATION.md) for tests and limitations.
+
+Optional support for Roxyz0501 is available on [Ko-fi](https://ko-fi.com/roxyz0501).

@@ -147,6 +147,8 @@ internal sealed partial class LedgerWindow : IDisposable
     {
         var enabled = config.Enabled;
         if (ImGui.Checkbox(Control("Enabled"), ref enabled)) config.Enabled = enabled;
+        var chatEnabled = config.ChatEnabled;
+        if (ImGui.Checkbox(Control("ChatEnabled"), ref chatEnabled)) config.ChatEnabled = chatEnabled;
         ImGui.Spacing();
         ImGui.TextWrapped(T("Privacy"));
         ImGui.Spacing();

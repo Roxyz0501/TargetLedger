@@ -3,6 +3,8 @@ using System.Numerics;
 using System.Reflection;
 using System.Text.Json;
 using Dalamud.Plugin.Services;
+using Dalamud.Game.Text.SeStringHandling;
+using Dalamud.Game.Text.SeStringHandling.Payloads;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
@@ -32,6 +34,31 @@ var start = new Stamp(when, 10000);
 var finish = new Stamp(when.AddMilliseconds(517), 10517);
 var fromHere = new Location(129, 73, "Port", new(14, 25), new(10.1f, 24.1f));
 var toThere = new Location(129, 74, "Port 2", new(17, 26), new(11.9f, 20));
+var rawOther = new Vector2(-65.432f, 123.456f);
+var rawSelf = new Vector2(12.389f, -30.77f);
+MapLinkPayload[] Links(SeString message) => SeString.Parse(message.Encode()).Payloads.OfType<MapLinkPayload>().ToArray();
+foreach (var language in Loc.Codes)
+{
+    var line = ChatNotice.Build(language, "Viewer One@Sample", fromHere, rawOther, rawSelf);
+    var decoded = SeString.Parse(line.Encode());
+    var links = Links(line);
+    Check(decoded.TextValue.Contains("Viewer One@Sample") && decoded.TextValue.Contains("Port"), "player and map");
+    Check(decoded.TextValue.Contains(Loc.Get(language, "Other")) && decoded.TextValue.Contains(Loc.Get(language, "Self")), "localized labels");
+    Check(links.Length == 2 && links[0].DataString == "m:129,73,-65432,123456" &&
+        links[1].DataString == "m:129,73,12389,-30770", "distinct raw world coordinates");
+    Check(decoded.TextValue.Contains("X 10.1 Y 24.1") && decoded.TextValue.Contains("X 14.0 Y 25.0"), "labels show projected coordinates");
+    var terminator = RawPayload.LinkTerminator.Encode();
+    Check(decoded.Payloads.Count(p => p.Encode().SequenceEqual(terminator)) == 2, "two separate terminated links");
+    if (language == "ja") Console.WriteLine(decoded.TextValue);
+}
+Check(Links(ChatNotice.Build("ja", "A", fromHere, rawOther, null)).Single().RawX == -65432, "no local position");
+Check(Links(ChatNotice.Build("ja", "A", fromHere with { Other = null }, rawOther, rawSelf)).Single().RawY == -30770,
+    "no remote position");
+Check(Links(ChatNotice.Build("ja", "A", fromHere with { MapId = 0 }, rawOther, rawSelf)).Length == 0, "unknown map");
+Check(Links(ChatNotice.Build("ja", "A", fromHere with { TerritoryId = 65536 }, rawOther, rawSelf)).Length == 0, "out of range id");
+Check(Links(ChatNotice.Build("ja", "A", fromHere, new(float.NaN, 0), new Vector2(float.MaxValue, 0))).Length == 0,
+    "invalid raw positions");
+Check(Links(ChatNotice.Build("ja", "A", fromHere, Vector2.Zero, null)).Single().DataString == "m:129,73,0,0", "valid origin");
 Actor one = new(2, other), two = new(4, other + 1), replacement = new(2, other + 2);
 unsafe
 {
@@ -86,22 +113,32 @@ unsafe
     Check(!feed.Failed, "explicit recovery");
 }
 var completed = new List<TargetSession>();
+var starts = new List<string>();
 var book = new SessionBook(completed.Add);
-void Begin(Actor a) => book.Begin(a, owner.Name, $"Viewer@{a.Entity}", start, fromHere);
+void Begin(Actor a)
+{
+    var name = $"Viewer@{a.Entity}";
+    if (book.Begin(a, owner.Name, name, start, fromHere)) starts.Add(name);
+}
 void Release(Actor a) => book.Finish(a, finish, EndReason.Released, toThere);
 Release(one);
+Check(starts.Count == 0, "orphan release is silent");
 Begin(one);
+Check(starts.SequenceEqual(new[] { $"Viewer@{one.Entity}" }), "name and world immediately at start");
 Begin(two);
-book.Begin(one, "wrong", "duplicate", finish, toThere);
+Check(!book.Begin(one, "wrong", "duplicate", finish, toThere), "repeated start suppressed");
+Check(starts.Count == 2 && starts[1] == $"Viewer@{two.Entity}", "one notice per actor");
 Check(book.Active.Count == 2 && completed.Count == 0 && book.Active[0].Start == when, "duplicate/parallel");
 Release(two);
 Release(two);
 Release(one);
 Check(completed.Count == 2 && book.Active.Count == 0 && completed[0].Player != completed[1].Player, "out of order");
+Check(starts.Count == 2, "silent end");
 Check(completed.All(row => row.DurationMs == 517 && row.Start == when && row.End == finish.Wall &&
     row.From == fromHere && row.To == toThere && row.Owner == owner.Name), "duration / day rollover");
 Begin(one);
 Begin(replacement);
+Check(starts.Count == 4 && starts[2] == starts[0] && starts[3] != starts[2], "retarget and slot reuse");
 Release(one);
 Check(book.Contains(replacement) && completed[^1].Reason == EndReason.Lost && completed[^1].To.Other == null, "slot reuse");
 book.Finish(replacement, new(when.AddHours(-1), 13000), EndReason.Released, toThere);
@@ -122,6 +159,7 @@ foreach (var reason in new[] { EndReason.Logout, EndReason.Unloaded, EndReason.D
     Check(book.Active.Count == 0 && completed.Count == n + 2 && completed[^1].Reason == reason, "close once");
 }
 Check(completed.Select(x => x.Id).Distinct().Count() == completed.Count, "unique sessions");
+Check(starts.Count == completed.Count, "close and despawn do not notify");
 
 var sandbox = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "test-" + Guid.NewGuid().ToString("N")));
 try
@@ -183,6 +221,19 @@ try
         for (int i = 0; i < 10; i++) broken.Flush();
         Check(broken.Failed && notices == 2 && broken.Writes == 0, "stop after three failures");
     }
+
+    string chatFile = Path.Combine(sandbox.FullName, "chat.json");
+    File.WriteAllText(chatFile, """{"Enabled":true,"Language":"ja"}""");
+    using (var chat = new ConfigurationStore(chatFile, () => "en", ex => throw ex))
+    {
+        Check(chat.Value.ChatEnabled && !chat.Value.DiscordEnabled, "existing config starts with local chat only");
+        chat.Flush();
+        Check(chat.Writes == 0, "no idle migration writes");
+        chat.Value.ChatEnabled = false;
+        Check(chat.Value.Enabled && !chat.Value.DiscordEnabled && chat.Writes == 0, "independent switch");
+    }
+    using (var chat = new ConfigurationStore(chatFile, () => "en", ex => throw ex))
+        Check(!chat.Value.ChatEnabled && chat.Value.Enabled && chat.Value.Language == "ja", "muted after restart");
 
     // Exercise only the configuration boundary and Windows DPAPI with opaque fake
     // strings. There is no endpoint, sender or network operation in these tests.
@@ -304,6 +355,9 @@ if (args.Length > 0)
         var at = location.Read(new(t.RowId, m.RowId), raw, Vector2.Zero);
         var expected = MapUtil.WorldToMap(raw, m.OffsetX, m.OffsetY, m.SizeFactor);
         Check(at.MapId == m.RowId && at.Self == new Point(expected.X, expected.Y) && at.Other != null, "in-game map");
+        var mapLinks = Links(ChatNotice.Build("ja", "Sample@World", at, Vector2.Zero, raw));
+        Check(mapLinks.Length == 2 && mapLinks[0].DataString == $"m:{t.RowId},{m.RowId},0,0" &&
+            mapLinks[1].DataString == $"m:{t.RowId},{m.RowId},11200,-60500", "encoded flags for installed map");
         Check(location.Read(new(t.RowId, uint.MaxValue), null, null).MapId == m.RowId, "invalid map fallback");
         if (m.OffsetX != 0 || m.OffsetY != 0) offsets++;
         tested++;

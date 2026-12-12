@@ -29,12 +29,20 @@ internal static unsafe class Program
         Check(Loc.Get("??", "Help") == Loc.Get("en", "Help"), "English fallback");
         Check(Loc.Get("ja", "Unknown") == "Unknown", "unknown key");
         Check(Loc.Codes.SequenceEqual(StandardPluginTabs.Languages.Select(pair => pair.Code)), "language order");
+        Check(Loc.Messages.ContainsKey("ChatEnabled") && Loc.Messages.ContainsKey("ChatStart"), "chat translations");
         foreach (var (key, row) in Loc.Messages)
         {
             Check(row.Length == 7, key);
             foreach (var value in row)
-                Check(!string.IsNullOrWhiteSpace(value) && !value.Contains('{') && !value.Contains('}'), key);
+            {
+                var parts = value.Split("{0}");
+                Check(parts.Length == (key == "ChatStart" ? 2 : 1) && !string.IsNullOrWhiteSpace(value)
+                    && parts.All(part => !part.Contains('{') && !part.Contains('}')), key);
+                if (key == "ChatStart")
+                    Check(string.Format(value, "Sample Player@World") == parts[0] + "Sample Player@World" + parts[1], "chat player and world");
+            }
         }
+        Check(string.Format(Loc.Get("ja", "ChatStart"), "Sample Player@World") == "Sample Player@World があなたをターゲットしました。", "Japanese chat notice");
         foreach (var reason in Enum.GetNames<EndReason>()) Check(Loc.Messages.ContainsKey(reason), reason);
         foreach (var status in Enum.GetNames<DiscordStatus>()) Check(Loc.Messages.ContainsKey("Discord" + status), status);
         var start = new DateTimeOffset(2026, 1, 1, 23, 59, 59, 750, TimeSpan.FromHours(9));
@@ -186,10 +194,16 @@ internal static unsafe class Program
             io.AddMouseButtonEvent(0, false);
             Frame(); Frame();
         }
+        Check(config.ChatEnabled, "chat notices default on");
+        Click(12, 42);
+        Check(!config.ChatEnabled && config.Enabled && !discord.Enabled && discord.Tests == 0, "disable only chat");
+        Click(12, 42);
+        Check(config.ChatEnabled && config.Enabled && !discord.Enabled && discord.Tests == 0, "enable only chat");
+        const int urlY = 177, deliveryY = 209, testY = 236;
         byte[] draft = (byte[])typeof(LedgerWindow).GetField("urlDraft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(ui)!;
         void TypeUrl(string example)
         {
-            Click(25, 150);
+            Click(25, urlY);
             foreach (char c in example) io.AddInputCharacter(c);
             Frame(); Frame();
             Check(draft[0] != 0, "pending draft");
@@ -205,36 +219,36 @@ internal static unsafe class Program
             }
             Check(stars == example.Length, "one mask glyph drawn per input character");
         }
-        Click(30, 209);
-        Click(12, 182);
+        Click(30, testY);
+        Click(12, deliveryY);
         Check(!discord.Enabled && discord.Tests == 0, "unconfigured actions disabled");
         TypeUrl("sample");
         Check(discord.Applies == 0 && discord.Tests == 0, "paste is not apply or send");
-        Click(400, 150);
+        Click(400, urlY);
         Check(discord.Configured && !discord.Enabled && discord.Applies == 1 && discord.Tests == 0, "URL setup is opt-in");
         Check(draft.All(b => b == 0), "clear applied URL from buffer");
-        Click(30, 209);
+        Click(30, testY);
         Check(discord.Tests == 1 && !discord.Enabled, "test only on click while automatic delivery is off");
-        Click(12, 182);
+        Click(12, deliveryY);
         Check(discord.Enabled, "explicit enable");
         TypeUrl("bad");
-        Click(400, 150);
+        Click(400, urlY);
         Check(draft.All(b => b == 0) && discord.Status == DiscordStatus.Invalid && discord.Enabled,
             "invalid input is discarded, old setting retained");
         TypeUrl("replacement");
         discord.Status = DiscordStatus.Paused;
-        Click(148, 209);
+        Click(148, testY);
         Check(discord.Resumes == 0, "cannot resume previous endpoint with replacement pending");
-        Click(400, 150);
+        Click(400, urlY);
         Check(draft.All(b => b == 0) && discord.Configured && !discord.Enabled && discord.Applies == 3,
             "replace URL and discard draft");
-        Click(12, 182);
+        Click(12, deliveryY);
         discord.Status = DiscordStatus.Paused;
-        Click(30, 209);
+        Click(30, testY);
         Check(discord.Tests == 1, "paused test disabled");
-        Click(148, 209);
+        Click(148, testY);
         Check(discord.Resumes == 1 && discord.Status == DiscordStatus.Ready, "manual resume");
-        Click(480, 150);
+        Click(480, urlY);
         Check(!discord.Configured && !discord.Enabled && discord.Clears == 1, "clear URL");
         TypeUrl("unsaved");
         ui.Toggle();

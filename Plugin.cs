@@ -31,7 +31,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Func<Actor, bool> present;
     private readonly Func<Location?> here;
     private long nextBind, nextCheck, nextAttempt, nextDraw;
-    private int failures, drawFailures;
+    private int failures, drawFailures, chatFailures;
     private bool reported, recoveryNotice, saturated, registered;
     private volatile bool stopped;
 
@@ -99,7 +99,9 @@ public sealed class Plugin : IDalamudPlugin
             var config = settings.Value;
             var language = config.Language;
             var enabled = config.Enabled;
+            var notify = config.ChatEnabled;
             window.Draw();
+            if (notify != config.ChatEnabled) chatFailures = 0;
             if (language != config.Language) command.HelpMessage = window.Help;
             if (enabled != config.Enabled)
             {
@@ -178,6 +180,22 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
+    private void NotifyStart(string player, Location start, in Edge edge)
+    {
+        if (stopped || !settings.Value.ChatEnabled || chatFailures >= 3) return;
+        try
+        {
+            // Local chat output only. Begin has already rejected duplicate assignments.
+            chat.Print(ChatNotice.Build(settings.Value.Language, player, start, edge.Other, edge.Self), "Target Ledger");
+            chatFailures = 0;
+        }
+        catch (Exception)
+        {
+            if (++chatFailures == 3)
+                log.Warning("Local chat output paused. Toggle chat notifications in Settings to resume.");
+        }
+    }
+
     private void Drain()
     {
         while (feed.TryRead(out var edge))
@@ -186,8 +204,10 @@ public sealed class Plugin : IDalamudPlugin
             if (edge.StartName != null)
             {
                 if (book.Contains(actor) || string.IsNullOrWhiteSpace(edge.StartName)) continue;
-                book.Begin(actor, edge.Observer.Name, location.Identity(edge.StartName, edge.World), edge.At,
-                    location.Read(edge.Observer.Area, edge.Self, edge.Other));
+                var player = location.Identity(edge.StartName, edge.World);
+                var start = location.Read(edge.Observer.Area, edge.Self, edge.Other);
+                if (book.Begin(actor, edge.Observer.Name, player, edge.At, start))
+                    NotifyStart(player, start, edge);
             }
             else if (book.Contains(actor))
                 book.Finish(actor, edge.At, EndReason.Released, location.Read(edge.Observer.Area, edge.Self, edge.Other));

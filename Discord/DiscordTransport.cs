@@ -22,7 +22,8 @@ internal sealed class DiscordTransport(HttpMessageHandler? handler = null) : IDi
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             MaxConnectionsPerServer = 1,
         });
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("DiscordBot (https://github.com/Roxyz0501/TargetLedger, 1.0.1.0)");
+        var version = typeof(DiscordTransport).Assembly.GetName().Version;
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"DiscordBot (https://github.com/Roxyz0501/TargetLedger, {version})");
         return http;
     }
 

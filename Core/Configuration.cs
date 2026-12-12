@@ -8,11 +8,13 @@ internal sealed class Configuration
 {
     private readonly object gate = new();
     private bool enabled = true;
+    private bool chatEnabled = true;
     private string language = "en";
     private bool discordEnabled, discordLocked;
     private string? protectedWebhook;
     private byte[]? fingerprint;
     public bool Enabled { get => Volatile.Read(ref enabled); set { lock (gate) Volatile.Write(ref enabled, value); } }
+    public bool ChatEnabled { get { lock (gate) return chatEnabled; } set { lock (gate) chatEnabled = value; } }
     public string Language { get { lock (gate) return language; } set { lock (gate) language = value; } }
     public bool DiscordEnabled
     {
@@ -63,12 +65,13 @@ internal sealed class Configuration
         }
     }
 
-    internal Settings Snapshot() { lock (gate) return new(enabled, language, discordEnabled, protectedWebhook); }
+    internal Settings Snapshot() { lock (gate) return new(enabled, language, discordEnabled, protectedWebhook, chatEnabled); }
 }
 
 internal readonly record struct Settings(bool Enabled, string Language,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DiscordEnabled = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProtectedWebhook = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProtectedWebhook = null,
+    bool ChatEnabled = true)
 {
     public override string ToString() => $"Settings ({Language}, Enabled={Enabled}, DiscordEnabled={DiscordEnabled})";
 }
@@ -106,6 +109,7 @@ internal sealed class ConfigurationStore : IDisposable
         }
         Value.Language = initial?.Language ?? firstLanguage();
         Value.Enabled = initial?.Enabled ?? true;
+        Value.ChatEnabled = initial?.ChatEnabled ?? true;
         if (initial is { } loaded) Value.RestoreDiscord(loaded, Recovered);
         if (Recovered) Flush();
     }
@@ -122,7 +126,8 @@ internal sealed class ConfigurationStore : IDisposable
             bool discord = root.TryGetProperty(nameof(Settings.DiscordEnabled), out var optIn) && optIn.GetBoolean();
             string? cipher = root.TryGetProperty(nameof(Settings.ProtectedWebhook), out var secret) ? secret.GetString() : null;
             if (cipher != null && (cipher.Length > 8192 || !System.Buffers.Text.Base64.IsValid(cipher))) cipher = "";
-            return new Settings(flag.GetBoolean(), code.GetString()!, discord, cipher);
+            bool chat = !root.TryGetProperty(nameof(Settings.ChatEnabled), out var chatFlag) || chatFlag.GetBoolean();
+            return new Settings(flag.GetBoolean(), code.GetString()!, discord, cipher, chat);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
         { return null; }

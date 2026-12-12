@@ -11,5 +11,7 @@
   <ItemGroup>
     <Reference Include="$(Dev)/Dalamud.dll;$(Dev)/FFXIVClientStructs.dll;$(Dev)/InteropGenerator.Runtime.dll;$(Dev)/Lumina.dll;$(Dev)/Lumina.Excel.dll" />
     <Compile Include="../../Core/*.cs;../../TargetFeed.cs;../../GameLocation.cs;../../HistoryStore.cs" />
+    <Compile Include="../../ChatNotice.cs;../../Ui/Loc.cs" />
+    <EmbeddedResource Include="../../Ui/Locales.json" LogicalName="TargetLedger.Ui.Locales.json" />
   </ItemGroup>
 </Project>

@@ -27,16 +27,17 @@ internal sealed class SessionBook(Action<TargetSession, long> publish)
     public IReadOnlyList<ActiveTarget> Active => rows;
     public bool Contains(Actor actor) => open.TryGetValue(actor.Slot, out var current) && current.Actor == actor;
 
-    public void Begin(Actor actor, string owner, string player, Stamp at, Location start)
+    public bool Begin(Actor actor, string owner, string player, Stamp at, Location start)
     {
         if (open.TryGetValue(actor.Slot, out var old))
         {
-            if (old.Actor == actor) return;
+            if (old.Actor == actor) return false;
             Finish(old.Actor, at, EndReason.Lost, start with { Other = null });
         }
         ActiveTarget row = new(owner, player, at.Wall, start, at.Tick);
         open.Add(actor.Slot, (actor, row));
         rows.Add(row);
+        return true;
     }
 
     public void Finish(Actor actor, Stamp at, EndReason reason, Location? location)

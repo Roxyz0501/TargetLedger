@@ -1,3 +1,23 @@
+# Target Ledger 1.0.2.0
+
+2026-12-12 · Windows x64 · .NET SDK 10.0.401 · Dalamud API 15
+
+The locked Release rebuild and package checks passed with no warnings or errors. StandardPluginInfo and StandardPluginTabs match the project templates. The opt-in Discord feature remains off by default. Local chat is enabled for new installations and existing settings without the new field. An explicit opt-out persists independently.
+
+| Test suite | Passed | Coverage |
+| --- | ---: | --- |
+| Events | 3,410 | Deduplicated starts, silent ends, retargeting, old settings, separate chat switch, location links, lifecycle and persistence |
+| UI | 3,584 | Seven languages, notice placeholders, native checkbox behavior and existing Discord controls |
+| Storage | 286 | Local-only operation, paging, recovery and batching |
+| Payload | 1,717 | Discord formatting and privacy |
+| Delivery | 103 | Mock HTTP, 12 observations in three requests, 4,707 body bytes, no real Discord traffic |
+
+Native chat checks used the signed integer overload of [SeStringBuilder.AddMapLink](https://dalamud.dev/api/Dalamud.Game.Text.SeStringHandling/Classes/SeStringBuilder/) with separate link terminators. World X/Z are converted to thousandths at capture precision. Original coordinates never need to be reconstructed from the rounded label. Encoded and decoded both links for 1,063 installed territories including 363 with offsets. Tested negative values, zero, missing coordinates, invalid IDs and seven language variants. These checks require no actual game input.
+
+The isolated local launcher fixture for the Release DLL checked that duplicate starts produce one local message, ends produce none, disabling chat leaves the history intact and re-enabling restores notices. A million idle update/draw pairs in this sample took 22.0146 ms with zero managed allocation, object reads or file creation. Cached history averaged 71.68 µs and 24 managed bytes per frame in the synthetic native UI host. In-game target event delivery, chat visibility, clicking to place flags, actual frame times and delivery to a real Discord channel remain unverified.
+
+---
+
 # Target Ledger 1.0.1.0
 
 2026-12-12 · Windows x64 · .NET SDK 10.0.401 · Dalamud API 15

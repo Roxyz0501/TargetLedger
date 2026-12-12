@@ -22,6 +22,16 @@
 
 時刻は記録したPCの現地時刻です。日時にカーソルを合わせるとUTCとの時差、マップ名に合わせるとエリアIDとマップIDが分かります。継続時間は端末の時刻調整とは独立して計測します。
 
+## チャット通知と地図フラッグ
+
+他のプレイヤーが自分をターゲットした瞬間に、自分のチャット欄へ1回表示します。初期状態はオンです。
+
+> [Target Ledger] Sample Player@World があなたをターゲットしました。  リムサ・ロミンサ  相手 X 10.1 Y 12.3  自分 X 11.2 Y 12.8
+
+**「相手」の座標をクリック**すると、ターゲットされた時点で相手がいた場所に地図フラッグを置けます。「自分」の座標も個別にクリックできます。位置が取得できなかった側のリンクは表示しません。自動で地図を開いたり、フラッグを移動したりすることはありません。
+
+継続中や終了時にはチャット通知を出しません。解除後に再度ターゲットされると、改めて通知します。チャット表示だけを止めるには `/targetledger` →「設定」で「ターゲットされたときにチャット欄で通知する」をオフにしてください。履歴とDiscord通知の設定は変わりません。
+
 ## Discordへの通知（任意）
 
 初期状態はオフです。自分と相手のキャラクター名とホームワールド、開始・終了日時、継続時間、終了理由、マップと双方の座標を投稿します。宛先チャンネルの閲覧権限を確認してから有効にしてください。
@@ -53,6 +63,8 @@ Open **/targetledger** to review players who targeted you. Install **Target Ledg
 Only hard target changes seen by this client can be recorded. Existing targets at startup and changes outside client visibility can be missed. Lost sight and zoning mark the end of observation. Unknown positions show a dash. Both positions use your current map. Local unencrypted history is shared by characters using the same configuration folder and retained until removed. Movement between endpoints is never recorded.
 
 **Discord notifications are optional and off by default.** Paste a Discord webhook URL under **Settings → Discord**, apply it and send a sample message to confirm the destination. The test contains no character data. Enable **Send new entries to Discord** to post both names and home worlds, times, duration, end reason, maps and coordinates for new observations after local storage succeeds. Anyone with channel access may see those details. This setting applies to all characters using the same configuration folder. Previous history is never uploaded. The URL is protected with Windows user-scoped encryption, including in up to three backup generations. Changing the URL requires enabling notifications again. Revoke a URL in Discord to invalidate it. Delivery is best effort. A connection failure can leave a local entry without a Discord post.
+
+**Local chat notices are on by default.** When another player targets you, click the coordinates marked **Player** or **You** to place a flag on the map at that starting position. Missing positions are omitted. Only the start is announced, once per player per observation. This message is local. Disable it in Settings independently of recording and Discord.
 
 **Language settings** offers Japanese, English, German, French, Korean, Simplified Chinese and Traditional Chinese. First launch checks the game, then Dalamud, then English. Saved choices persist. Map names retain the game language used at capture.
 

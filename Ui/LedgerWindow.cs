@@ -20,7 +20,12 @@ internal sealed partial class LedgerWindow : IDisposable
     private readonly Func<bool>? dutyPaused;
     private readonly Action retry;
     private readonly IFontHandle[] fonts;
-    private readonly Action settingsPanel, languagePanel, supportPanel;
+    internal const string Command = "/targetledger";
+    internal static readonly PluginCommand ToggleCommand = new(Command, new InfoText(
+        Loc.Get("en", "Help"), Loc.Get("ja", "Help"), Loc.Get("de", "Help"), Loc.Get("fr", "Help"),
+        Loc.Get("ko", "Help"), Loc.Get("zh-Hans", "Help"), Loc.Get("zh-Hant", "Help")));
+    internal readonly StandardPluginCommands CommandsTab = new(ToggleCommand);
+    private readonly Action settingsPanel, commandsPanel, languagePanel, supportPanel;
     private readonly Dictionary<string, string> labels = [];
     private ImFontPtr gameFont;
     private bool open, showSettings;
@@ -46,11 +51,13 @@ internal sealed partial class LedgerWindow : IDisposable
         this.screenshots = screenshots;
         this.dutyPaused = dutyPaused;
         settingsPanel = DrawSettings;
+        commandsPanel = () => CommandsTab.Draw(config.Language);
         languagePanel = DrawLanguage;
         supportPanel = DrawSupport;
 
         // Only UI glyphs are baked. Player and map text uses the game's existing font.
         var glyphs = (string.Concat(Loc.Messages.Values.SelectMany(row => row))
+            + string.Concat(Loc.Codes.Select(CommandsTab.GetFontText))
             + string.Concat(StandardPluginTabs.Languages.Select(l => l.SelfName))
             + "—" + new string(Enumerable.Range(32, 95).Select(i => (char)i).ToArray())).ToGlyphRange();
         var atlas = pi.UiBuilder.FontAtlas;
@@ -128,7 +135,8 @@ internal sealed partial class LedgerWindow : IDisposable
                     try { if (!pausedForDuty) DrawActive(targets); } finally { ImGui.EndTabItem(); }
                 }
                 StandardPluginTabs.DrawStandardTrailingTabs(T("Settings"), "Settings", settingsPanel,
-                    T("Language"), languagePanel, T("Support"), supportPanel);
+                    T("Language"), languagePanel, T("Support"), supportPanel,
+                    commandsLabel: StandardPluginCommands.Title(config.Language), drawCommands: commandsPanel);
                 if (showSettings)
                 {
                     // The canonical helper owns the Settings tab and its stable ID.

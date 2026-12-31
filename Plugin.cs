@@ -10,7 +10,7 @@ namespace TargetLedger;
 
 public sealed class Plugin : IDalamudPlugin
 {
-    private const string Command = "/targetledger";
+    private const string Command = LedgerWindow.Command;
     private readonly IDalamudPluginInterface pi;
     private readonly IClientState client;
     private readonly IDutyState duty;

@@ -2,12 +2,12 @@
   "Author": "Roxyz0501",
   "Name": "Target Ledger",
   "InternalName": "TargetLedger",
-  "AssemblyVersion": "1.0.4.0",
+  "AssemblyVersion": "1.0.5.0",
   "DalamudApiLevel": 15,
   "ApplicableVersion": "any",
   "RepoUrl": "https://github.com/Roxyz0501/TargetLedger",
   "IconUrl": "https://raw.githubusercontent.com/Roxyz0501/TargetLedger/main/images/icon.png",
-  "Punchline": "See who targeted you, when, for how long and where.",
-  "Description": "See who targets you in chat and optionally Discord. Click chat coordinates to flag the map. End notices include duration and reason. Open /targetledger to review history, pause recording in combat duties or enable screenshots. With screenshots and Discord both enabled, start notices include the image.",
+  "Punchline": "誰がいつどこで自分をターゲットしたか記録 / Log who targeted you, when and where.",
+  "Description": "できること　誰がいつ、どこで、何秒間自分をターゲットしたかを記録します。開始と終了をチャットやDiscordで通知できます。\n主な操作　「履歴」で時刻と座標を確認できます。チャットの座標をクリックすると地図にフラッグが立ちます。「設定」で戦闘コンテンツ中の一時停止や開始時の撮影を選べます。撮影とDiscord通知を両方有効にすると開始通知に画像が付きます。\n主なコマンド　/targetledger でウィンドウを開閉します。\n\nFeatures — See who targeted you, when, where and for how long. Get start and end notices in chat or on Discord.\nHow to use — Open History to review times and coordinates. Click chat coordinates to flag the map. In Settings, pause recording during combat duties or capture a screenshot when targeting starts. If both screenshots and Discord are enabled, the start notice includes the image.\nCommands — /targetledger toggles the window.",
   "Tags": ["target", "history", "map", "discord", "screenshot", "ターゲット", "履歴", "スクリーンショット"]
 }

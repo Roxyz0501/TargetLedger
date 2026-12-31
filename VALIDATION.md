@@ -1,3 +1,13 @@
+# Target Ledger 1.0.5.0
+
+All three shared sources match the canonical files byte for byte. Locked Release rebuild with warnings as errors passed. The five-file ZIP retains the existing dependencies.
+
+Native ImGui passed 4,480 checks. For each of seven languages the fixture opened tab 4 directly after Settings, verified the localized help and three columns, clicked the copy button and captured exactly `/targetledger` in a private callback. The window stayed open and history revision stayed unchanged. No subcommands or plugin dependencies are registered. Unchanged history measured 78.56 microseconds and 24 managed bytes per frame. One million idle and paused update/draw pairs each produced zero managed allocation and no object reads in the simulated launcher.
+
+Events (3,646), payload (2,977), delivery (193), viewport (64) and screenshots (1,045) passed. The image attachment check needed an isolated rerun. Storage passed all 317 checks with the same Release assembly and ephemeral fixture data in the Windows temporary directory (570 ms first write, 100,000 unchanged requests with zero managed allocation). On the project volume the three-second first-write deadline was unreliable (3,730 ms in a diagnostic run) and two concurrent writers encountered SQLITE_BUSY. Slow volumes remain a limitation. Storage code and test thresholds are unchanged. No live game or external Discord test.
+
+---
+
 # Target Ledger 1.0.4.0
 
 2026-12-13 · Windows x64 · .NET SDK 10 · Dalamud API 15

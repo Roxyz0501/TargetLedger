@@ -7,6 +7,12 @@ using TargetLedger;
 
 internal static unsafe class Program
 {
+    private static string? copied;
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly]
+    private static void CaptureCopy(void* user, byte* text)
+        => copied = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((nint)text);
+
     private static int checks;
     private static void Check(bool ok, string description)
     {
@@ -114,6 +120,7 @@ internal static unsafe class Program
             () => inDuty && config.PauseInCombatDuties);
         io.Fonts.Build();
         string glyphs = string.Concat(Loc.Messages.Values.SelectMany(row => row))
+            + string.Concat(Loc.Codes.Select(ui.CommandsTab.GetFontText))
             + string.Concat(StandardPluginTabs.Languages.Select(l => l.SelfName)) + "—";
         foreach (var font in FontHost.Fonts)
             foreach (char c in glyphs.Distinct().Where(c => !char.IsControl(c)))
@@ -146,7 +153,7 @@ internal static unsafe class Program
         Frame(); Frame();
         Check(SpinWait.SpinUntil(() => !history.Loading, 3000) && history.Page?.Rows.Length == 50, "first page");
         Frame(); Frame();
-        Check(Bar().Tabs.Size == 5, "history, active, settings, language and support");
+        Check(Bar().Tabs.Size == 6, "history, active, settings, commands, language and support");
         var snapshot = history.Page;
         var clock = Stopwatch.StartNew();
         for (int i = 0; i < 100; ++i) Frame();
@@ -193,7 +200,28 @@ internal static unsafe class Program
             }
             discord.Status = DiscordStatus.Off;
             Tab(3);
+            var row = LedgerWindow.ToggleCommand;
+            Check(row.Cells.Length == 1 && row.ClipboardText == "/targetledger", "copy root only");
+            Check(row.Description.Get(code) == ui.Help && ui.CommandsTab.GetFontText(code).Contains(ui.Help), "command help " + code);
+            var ctx = ImGui.GetCurrentContext();
+            var table = ctx.Tables.Buf[ctx.Tables.Buf.Size - 1];
+            Check(table.ColumnsCount == 3 && table.LastFrameActive == ctx.FrameCount, "command columns " + code);
+            var previous = io.SetClipboardTextFn;
+            try
+            {
+                copied = null;
+                io.SetClipboardTextFn = (delegate* unmanaged<void*, byte*, void>)&CaptureCopy;
+                io.AddMousePosEvent(table.Columns.Data[2].WorkMinX + 10, table.RowPosY1 + 10);
+                Frame();
+                io.AddMouseButtonEvent(0, true);
+                Frame();
+                io.AddMouseButtonEvent(0, false);
+                Frame();
+                Check(copied == "/targetledger" && ui.IsOpen && history.Revision == rev, "copy button " + code);
+            }
+            finally { io.SetClipboardTextFn = previous; }
             Tab(4);
+            Tab(5);
             Tab(0);
         }
         Check(ReferenceEquals(snapshot, history.Page) && rev == history.Revision, "switching tabs does not reload or write");
